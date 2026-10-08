@@ -99,31 +99,26 @@ public class Job {
      * Transitions the job to the specified target status, enforcing the state machine.
      *
      * @param target the desired target status
-     * @throws ConflictException if the transition is invalid
+     * @throws InvalidStateTransitionException if the transition is invalid
      */
     public void transitionTo(JobStatus target) {
-        if (!this.status.canTransitionTo(target)) {
-            throw new ConflictException(
-                    ErrorCode.JOB_STATE_CONFLICT,
-                    String.format("Cannot transition job %s from %s to %s", this.id, this.status, target)
-            );
-        }
-        this.status = target;
+        JobStateMachine.transition(this, target);
     }
 
     /**
      * Cancels the job if it is in a cancellable state.
      *
-     * @throws ConflictException if the job cannot be cancelled from its current state
+     * @throws InvalidStateTransitionException if the job cannot be cancelled from its current state
      */
     public void cancel() {
-        if (!this.status.isCancellable()) {
-            throw new ConflictException(
-                    ErrorCode.JOB_STATE_CONFLICT,
-                    String.format("Cannot cancel job %s in terminal state %s", this.id, this.status)
-            );
-        }
-        this.status = JobStatus.CANCELLED;
+        JobStateMachine.transition(this, JobStatus.CANCELLED);
+    }
+
+    /**
+     * Internal mutation invoked strictly by {@link JobStateMachine#transition(Job, JobStatus)}.
+     */
+    void setStatus(JobStatus status) {
+        this.status = status;
     }
 
     // --- Getters (no setters: state changes go through domain methods) ---

@@ -197,19 +197,21 @@ class JobTest {
         }
 
         @Test
-        @DisplayName("Should cancel job when in RETRYING state")
-        void shouldCancelFromRetrying() {
+        @DisplayName("RETRYING jobs cannot be cancelled directly")
+        void shouldRejectCancellationOfRetryingJob() {
             Job job = createDefaultJob();
             job.transitionTo(JobStatus.QUEUED);
             job.transitionTo(JobStatus.RUNNING);
             job.transitionTo(JobStatus.FAILED);
             job.transitionTo(JobStatus.RETRYING);
-            job.cancel();
-            assertThat(job.getStatus()).isEqualTo(JobStatus.CANCELLED);
+
+            assertThatThrownBy(job::cancel)
+                    .isInstanceOf(InvalidStateTransitionException.class)
+                    .hasMessageContaining("Cannot transition job");
         }
 
         @Test
-        @DisplayName("Rule 8: COMPLETED jobs cannot be cancelled")
+        @DisplayName("COMPLETED jobs cannot be cancelled")
         void shouldRejectCancellationOfCompletedJob() {
             Job job = createDefaultJob();
             job.transitionTo(JobStatus.QUEUED);
@@ -217,12 +219,12 @@ class JobTest {
             job.transitionTo(JobStatus.COMPLETED);
 
             assertThatThrownBy(job::cancel)
-                    .isInstanceOf(ConflictException.class)
-                    .hasMessageContaining("Cannot cancel job");
+                    .isInstanceOf(InvalidStateTransitionException.class)
+                    .hasMessageContaining("Cannot transition job");
         }
 
         @Test
-        @DisplayName("Rule 8: FAILED jobs cannot be cancelled")
+        @DisplayName("FAILED jobs cannot be cancelled")
         void shouldRejectCancellationOfFailedJob() {
             Job job = createDefaultJob();
             job.transitionTo(JobStatus.QUEUED);
@@ -230,33 +232,34 @@ class JobTest {
             job.transitionTo(JobStatus.FAILED);
 
             assertThatThrownBy(job::cancel)
-                    .isInstanceOf(ConflictException.class)
-                    .hasMessageContaining("Cannot cancel job");
+                    .isInstanceOf(InvalidStateTransitionException.class)
+                    .hasMessageContaining("Cannot transition job");
         }
 
         @Test
-        @DisplayName("Rule 8: CANCELLED jobs cannot be cancelled again")
+        @DisplayName("CANCELLED jobs cannot be cancelled again")
         void shouldRejectCancellationOfAlreadyCancelledJob() {
             Job job = createDefaultJob();
             job.cancel();
 
             assertThatThrownBy(job::cancel)
-                    .isInstanceOf(ConflictException.class)
-                    .hasMessageContaining("Cannot cancel job");
+                    .isInstanceOf(InvalidStateTransitionException.class)
+                    .hasMessageContaining("Cannot transition job");
         }
 
         @Test
-        @DisplayName("Rule 8: DEAD_LETTER jobs cannot be cancelled")
+        @DisplayName("DEAD_LETTER jobs cannot be cancelled")
         void shouldRejectCancellationOfDeadLetterJob() {
             Job job = createDefaultJob();
             job.transitionTo(JobStatus.QUEUED);
             job.transitionTo(JobStatus.RUNNING);
             job.transitionTo(JobStatus.FAILED);
+            job.transitionTo(JobStatus.RETRYING);
             job.transitionTo(JobStatus.DEAD_LETTER);
 
             assertThatThrownBy(job::cancel)
-                    .isInstanceOf(ConflictException.class)
-                    .hasMessageContaining("Cannot cancel job");
+                    .isInstanceOf(InvalidStateTransitionException.class)
+                    .hasMessageContaining("Cannot transition job");
         }
     }
 

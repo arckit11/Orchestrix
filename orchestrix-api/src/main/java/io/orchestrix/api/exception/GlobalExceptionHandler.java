@@ -50,6 +50,18 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }
 
+    @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLocking(org.springframework.dao.OptimisticLockingFailureException ex, HttpServletRequest request) {
+        log.warn("Optimistic concurrency conflict detected on path {}: {}", request.getRequestURI(), ex.getMessage());
+        ErrorResponse body = ErrorResponse.of(
+                ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                HttpStatus.CONFLICT.value(),
+                "The resource was modified concurrently by another transaction. Please reload and retry.",
+                request.getRequestURI()
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
     @ExceptionHandler(OrchestrixException.class)
     public ResponseEntity<ErrorResponse> handleOrchestrixException(OrchestrixException ex, HttpServletRequest request) {
         log.error("Domain exception: {} with code {}", ex.getMessage(), ex.getErrorCode(), ex);

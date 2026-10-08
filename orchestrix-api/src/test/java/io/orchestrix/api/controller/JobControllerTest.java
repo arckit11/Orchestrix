@@ -5,11 +5,12 @@ import io.orchestrix.api.config.SecurityConfig;
 import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
+import io.orchestrix.api.dto.TransitionJobRequest;
 import io.orchestrix.api.exception.GlobalExceptionHandler;
 import io.orchestrix.api.service.JobService;
-import io.orchestrix.common.error.ConflictException;
 import io.orchestrix.common.error.ErrorCode;
 import io.orchestrix.common.error.ResourceNotFoundException;
+import io.orchestrix.core.domain.InvalidStateTransitionException;
 import io.orchestrix.core.domain.JobPriority;
 import io.orchestrix.core.domain.JobStatus;
 import org.junit.jupiter.api.DisplayName;
@@ -18,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
@@ -91,7 +93,6 @@ class JobControllerTest {
     @Test
     @DisplayName("POST /api/v1/jobs should return 400 Bad Request with validation errors on invalid input")
     void shouldReturnBadRequestOnInvalidPayload() throws Exception {
-        // Missing tenantId, type, and payload
         String invalidJson = "{\"priority\":\"NORMAL\"}";
 
         mockMvc.perform(post("/api/v1/jobs")
@@ -173,6 +174,74 @@ class JobControllerTest {
     }
 
     @Test
+    @DisplayName("POST /api/v1/jobs/{id}/transition should transition job and return 200 OK")
+    void shouldTransitionJobSuccessfully() throws Exception {
+        UUID id = UUID.randomUUID();
+        TransitionJobRequest request = new TransitionJobRequest(JobStatus.QUEUED);
+
+        JobResponse response = new JobResponse(
+                id,
+                "tenant-1",
+                "email.send",
+                Map.of(),
+                JobStatus.QUEUED,
+                JobPriority.NORMAL,
+                null,
+                Instant.now(),
+                Instant.now(),
+                1L
+        );
+
+        when(jobService.transitionJob(id, JobStatus.QUEUED)).thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/jobs/{id}/transition", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id.toString()))
+                .andExpect(jsonPath("$.status").value("QUEUED"))
+                .andExpect(jsonPath("$.version").value(1));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/jobs/{id}/transition should return 409 Conflict on illegal state transition")
+    void shouldReturn409OnInvalidTransition() throws Exception {
+        UUID id = UUID.randomUUID();
+        TransitionJobRequest request = new TransitionJobRequest(JobStatus.RUNNING);
+
+        when(jobService.transitionJob(id, JobStatus.RUNNING))
+                .thenThrow(new InvalidStateTransitionException(id, JobStatus.COMPLETED, JobStatus.RUNNING));
+
+        mockMvc.perform(post("/api/v1/jobs/{id}/transition", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.errorCode").value(ErrorCode.JOB_STATE_CONFLICT.getCode()))
+                .andExpect(jsonPath("$.message").value("Cannot transition job " + id + " from COMPLETED to RUNNING"));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/jobs/{id}/transition should return 409 Conflict on optimistic locking conflict")
+    void shouldReturn409OnOptimisticLockingConflict() throws Exception {
+        UUID id = UUID.randomUUID();
+        TransitionJobRequest request = new TransitionJobRequest(JobStatus.RUNNING);
+
+        when(jobService.transitionJob(id, JobStatus.RUNNING))
+                .thenThrow(new OptimisticLockingFailureException("Row was updated or deleted by another transaction"));
+
+        mockMvc.perform(post("/api/v1/jobs/{id}/transition", id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.error").value("Conflict"))
+                .andExpect(jsonPath("$.errorCode").value(ErrorCode.OPTIMISTIC_LOCK_CONFLICT.getCode()))
+                .andExpect(jsonPath("$.message").value("The resource was modified concurrently by another transaction. Please reload and retry."));
+    }
+
+    @Test
     @DisplayName("POST /api/v1/jobs/{id}/cancel should return 200 OK on successful cancellation")
     void shouldCancelJobSuccessfully() throws Exception {
         UUID id = UUID.randomUUID();
@@ -201,9 +270,10 @@ class JobControllerTest {
     @DisplayName("POST /api/v1/jobs/{id}/cancel should return 409 Conflict when job is in non-cancellable state")
     void shouldReturn409OnConflictWhenCancellingCompletedJob() throws Exception {
         UUID id = UUID.randomUUID();
-        when(jobService.cancelJob(id)).thenThrow(new ConflictException(
-                ErrorCode.JOB_STATE_CONFLICT,
-                "Cannot cancel job in terminal state COMPLETED"
+        when(jobService.cancelJob(id)).thenThrow(new InvalidStateTransitionException(
+                id,
+                JobStatus.COMPLETED,
+                JobStatus.CANCELLED
         ));
 
         mockMvc.perform(post("/api/v1/jobs/{id}/cancel", id))
@@ -211,6 +281,6 @@ class JobControllerTest {
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.error").value("Conflict"))
                 .andExpect(jsonPath("$.errorCode").value(ErrorCode.JOB_STATE_CONFLICT.getCode()))
-                .andExpect(jsonPath("$.message").value("Cannot cancel job in terminal state COMPLETED"));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Cannot cancel job '" + id + "' with status 'COMPLETED'")));
     }
 }

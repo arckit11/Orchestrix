@@ -3,6 +3,7 @@ package io.orchestrix.api.controller;
 import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
+import io.orchestrix.api.dto.TransitionJobRequest;
 import io.orchestrix.api.service.JobService;
 import io.orchestrix.common.error.ErrorResponse;
 import io.orchestrix.core.domain.JobPriority;
@@ -34,11 +35,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * REST controller for job lifecycle management.
+ * REST controller for job lifecycle and state transition management.
  */
 @RestController
 @RequestMapping("/api/v1/jobs")
-@Tag(name = "Jobs", description = "Job submission, query, and lifecycle management")
+@Tag(name = "Jobs", description = "Job submission, query, state machine transitions, and concurrency management")
 public class JobController {
 
     private static final Logger log = LoggerFactory.getLogger(JobController.class);
@@ -88,13 +89,41 @@ public class JobController {
         return ResponseEntity.ok(page);
     }
 
+    @PostMapping("/{id}/transition")
+    @Operation(
+            summary = "Transition job state",
+            description = "Transitions a job to a valid target status according to the state machine rules. " +
+                    "Enforces optimistic concurrency control; concurrent conflicting modifications yield 409 Conflict."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Job transitioned successfully"),
+            @ApiResponse(responseCode = "400", description = "Invalid request payload",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "404", description = "Job not found",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "409", description = "Illegal state transition or concurrent update conflict",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    })
+    public ResponseEntity<JobResponse> transitionJob(
+            @PathVariable UUID id,
+            @Valid @RequestBody TransitionJobRequest request
+    ) {
+        log.info("Received transition request: id={}, targetStatus={}", id, request.targetStatus());
+        JobResponse response = jobService.transitionJob(id, request.targetStatus());
+        return ResponseEntity.ok(response);
+    }
+
     @PostMapping("/{id}/cancel")
-    @Operation(summary = "Cancel a job", description = "Transitions a job to CANCELLED state if it is in a cancellable state.")
+    @Operation(
+            summary = "Cancel a job",
+            description = "Transitions a job to CANCELLED state if permitted by the state machine (CREATED, QUEUED, or RUNNING). " +
+                    "Jobs in COMPLETED, FAILED, DEAD_LETTER, RETRYING, or CANCELLED yield 409 Conflict."
+    )
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Job cancelled successfully"),
             @ApiResponse(responseCode = "404", description = "Job not found",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "409", description = "Job cannot be cancelled from its current state",
+            @ApiResponse(responseCode = "409", description = "Job cannot be cancelled from its current state or concurrent modification conflict",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
     public ResponseEntity<JobResponse> cancelJob(@PathVariable UUID id) {

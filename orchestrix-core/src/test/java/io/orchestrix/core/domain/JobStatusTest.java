@@ -32,29 +32,31 @@ class JobStatusTest {
         }
 
         @Test
-        @DisplayName("RUNNING can transition to COMPLETED, FAILED, and CANCELLED")
+        @DisplayName("RUNNING can transition to COMPLETED, FAILED, RETRYING, and CANCELLED")
         void runningTransitions() {
             assertThat(JobStatus.RUNNING.canTransitionTo(JobStatus.COMPLETED)).isTrue();
             assertThat(JobStatus.RUNNING.canTransitionTo(JobStatus.FAILED)).isTrue();
+            assertThat(JobStatus.RUNNING.canTransitionTo(JobStatus.RETRYING)).isTrue();
             assertThat(JobStatus.RUNNING.canTransitionTo(JobStatus.CANCELLED)).isTrue();
             assertThat(JobStatus.RUNNING.canTransitionTo(JobStatus.QUEUED)).isFalse();
         }
 
         @Test
-        @DisplayName("FAILED can transition to RETRYING and DEAD_LETTER only")
+        @DisplayName("FAILED can transition to RETRYING only")
         void failedTransitions() {
             assertThat(JobStatus.FAILED.canTransitionTo(JobStatus.RETRYING)).isTrue();
-            assertThat(JobStatus.FAILED.canTransitionTo(JobStatus.DEAD_LETTER)).isTrue();
+            assertThat(JobStatus.FAILED.canTransitionTo(JobStatus.DEAD_LETTER)).isFalse();
             assertThat(JobStatus.FAILED.canTransitionTo(JobStatus.CANCELLED)).isFalse();
             assertThat(JobStatus.FAILED.canTransitionTo(JobStatus.RUNNING)).isFalse();
         }
 
         @Test
-        @DisplayName("RETRYING can transition to QUEUED, DEAD_LETTER, and CANCELLED")
+        @DisplayName("RETRYING can transition to QUEUED, FAILED, and DEAD_LETTER only")
         void retryingTransitions() {
             assertThat(JobStatus.RETRYING.canTransitionTo(JobStatus.QUEUED)).isTrue();
+            assertThat(JobStatus.RETRYING.canTransitionTo(JobStatus.FAILED)).isTrue();
             assertThat(JobStatus.RETRYING.canTransitionTo(JobStatus.DEAD_LETTER)).isTrue();
-            assertThat(JobStatus.RETRYING.canTransitionTo(JobStatus.CANCELLED)).isTrue();
+            assertThat(JobStatus.RETRYING.canTransitionTo(JobStatus.CANCELLED)).isFalse();
             assertThat(JobStatus.RETRYING.canTransitionTo(JobStatus.RUNNING)).isFalse();
         }
 
@@ -105,11 +107,11 @@ class JobStatusTest {
             assertThat(JobStatus.CREATED.isCancellable()).isTrue();
             assertThat(JobStatus.QUEUED.isCancellable()).isTrue();
             assertThat(JobStatus.RUNNING.isCancellable()).isTrue();
-            assertThat(JobStatus.RETRYING.isCancellable()).isTrue();
         }
 
         @Test
         void nonCancellableStates() {
+            assertThat(JobStatus.RETRYING.isCancellable()).isFalse();
             assertThat(JobStatus.COMPLETED.isCancellable()).isFalse();
             assertThat(JobStatus.FAILED.isCancellable()).isFalse();
             assertThat(JobStatus.CANCELLED.isCancellable()).isFalse();

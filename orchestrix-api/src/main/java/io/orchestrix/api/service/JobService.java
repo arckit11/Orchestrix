@@ -5,6 +5,7 @@ import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
 import io.orchestrix.api.mapper.JobMapper;
 import io.orchestrix.common.error.ResourceNotFoundException;
+import io.orchestrix.core.domain.InvalidStateTransitionException;
 import io.orchestrix.core.domain.Job;
 import io.orchestrix.core.domain.JobPriority;
 import io.orchestrix.core.domain.JobStatus;
@@ -23,8 +24,17 @@ import java.util.UUID;
 /**
  * Application service coordinating job lifecycle operations.
  *
- * <p>All public methods use DTOs at the boundary. Entity access is restricted
- * to this service and the repository layer.</p>
+ * <p>Transaction Boundary Design:
+ * Write operations ({@link #createJob}, {@link #transitionJob}, and {@link #cancelJob})
+ * are encapsulated within a {@link Transactional} boundary to guarantee atomicity.
+ * For state transitions, the transaction loads the entity, invokes the domain state machine,
+ * and flushes changes to PostgreSQL. Under optimistic locking, Hibernate issues:
+ * <pre>
+ *   UPDATE jobs SET status = ?, version = version + 1, updated_at = ?
+ *   WHERE id = ? AND version = ?
+ * </pre>
+ * If another concurrent transaction committed first, 0 rows are updated, triggering
+ * an optimistic concurrency exception and rolling back the transaction immediately.</p>
  */
 @Service
 public class JobService {
@@ -52,8 +62,8 @@ public class JobService {
         Job job = jobMapper.toEntity(request, jobId);
         Job saved = jobRepository.save(job);
 
-        log.info("Job created: id={}, type={}, tenant={}, priority={}",
-                saved.getId(), saved.getType(), saved.getTenantId(), saved.getPriority());
+        log.info("Job created: id={}, type={}, tenant={}, priority={}, version={}",
+                saved.getId(), saved.getType(), saved.getTenantId(), saved.getPriority(), saved.getVersion());
 
         return jobMapper.toResponse(saved);
     }
@@ -105,21 +115,40 @@ public class JobService {
     }
 
     /**
+     * Transitions a job to a target state, enforcing state machine invariants and optimistic locking.
+     *
+     * @param jobId        the job UUID
+     * @param targetStatus the desired target status
+     * @return the updated job response DTO
+     * @throws ResourceNotFoundException       if the job does not exist
+     * @throws InvalidStateTransitionException if the transition is illegal
+     */
+    @Transactional
+    public JobResponse transitionJob(UUID jobId, JobStatus targetStatus) {
+        Job job = findJobOrThrow(jobId);
+        JobStatus previousStatus = job.getStatus();
+        Long initialVersion = job.getVersion();
+
+        job.transitionTo(targetStatus);
+        Job saved = jobRepository.saveAndFlush(job);
+
+        log.info("Job transition successful: id={}, previousStatus={}, targetStatus={}, initialVersion={}, newVersion={}",
+                saved.getId(), previousStatus, saved.getStatus(), initialVersion, saved.getVersion());
+
+        return jobMapper.toResponse(saved);
+    }
+
+    /**
      * Cancels a job if it is in a cancellable state.
      *
      * @param jobId the job UUID
      * @return the updated job response DTO
-     * @throws ResourceNotFoundException if the job does not exist
+     * @throws ResourceNotFoundException       if the job does not exist
+     * @throws InvalidStateTransitionException if the job cannot be cancelled from its current state
      */
     @Transactional
     public JobResponse cancelJob(UUID jobId) {
-        Job job = findJobOrThrow(jobId);
-        job.cancel();
-        Job saved = jobRepository.save(job);
-
-        log.info("Job cancelled: id={}, previousStatus={}", saved.getId(), job.getStatus());
-
-        return jobMapper.toResponse(saved);
+        return transitionJob(jobId, JobStatus.CANCELLED);
     }
 
     private Job findJobOrThrow(UUID jobId) {
