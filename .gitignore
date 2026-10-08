@@ -1,0 +1,45 @@
+# Compiled class files & build directories
+target/
+**/target/
+*.class
+
+# Package files
+*.jar
+*.war
+*.nar
+*.ear
+*.zip
+*.tar.gz
+*.rar
+
+# Maven
+.mvn/timing.properties
+.mvn/wrapper/maven-wrapper.jar
+
+# Log files
+*.log
+logs/
+**/logs/
+
+# Secrets and local configurations
+.env
+*.env.local
+*.local
+credentials.json
+secrets/
+
+# IDE specific files
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Testcontainers / Docker / OS mounts
+.testcontainers/
+docker-volumes/

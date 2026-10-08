@@ -1,0 +1,105 @@
+package io.orchestrix.api.controller;
+
+import io.orchestrix.api.dto.CreateJobRequest;
+import io.orchestrix.api.dto.JobResponse;
+import io.orchestrix.api.dto.JobSummaryResponse;
+import io.orchestrix.api.service.JobService;
+import io.orchestrix.common.error.ErrorResponse;
+import io.orchestrix.core.domain.JobPriority;
+import io.orchestrix.core.domain.JobStatus;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
+
+/**
+ * REST controller for job lifecycle management.
+ */
+@RestController
+@RequestMapping("/api/v1/jobs")
+@Tag(name = "Jobs", description = "Job submission, query, and lifecycle management")
+public class JobController {
+
+    private static final Logger log = LoggerFactory.getLogger(JobController.class);
+
+    private final JobService jobService;
+
+    public JobController(JobService jobService) {
+        this.jobService = jobService;
+    }
+
+    @PostMapping
+    @Operation(summary = "Create a new job", description = "Accepts a job definition, validates it, persists it in CREATED state, and returns the full job response.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "Job created successfully"),
+            @ApiResponse(responseCode = "400", description = "Validation error",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    })
+    public ResponseEntity<JobResponse> createJob(@Valid @RequestBody CreateJobRequest request) {
+        log.debug("Received job creation request: type={}, tenant={}", request.type(), request.tenantId());
+        JobResponse response = jobService.createJob(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @GetMapping("/{id}")
+    @Operation(summary = "Get job by ID", description = "Retrieves the full detail of a single job by its UUID.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Job found"),
+            @ApiResponse(responseCode = "404", description = "Job not found",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    })
+    public ResponseEntity<JobResponse> getJob(@PathVariable UUID id) {
+        JobResponse response = jobService.getJob(id);
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping
+    @Operation(summary = "List jobs", description = "Returns a paginated list of job summaries with optional filtering by status, priority, type, and tenant.")
+    @ApiResponse(responseCode = "200", description = "Paginated job list")
+    public ResponseEntity<Page<JobSummaryResponse>> listJobs(
+            @Parameter(description = "Filter by job status") @RequestParam(required = false) JobStatus status,
+            @Parameter(description = "Filter by job priority") @RequestParam(required = false) JobPriority priority,
+            @Parameter(description = "Filter by job type") @RequestParam(required = false) String type,
+            @Parameter(description = "Filter by tenant ID") @RequestParam(required = false) String tenantId,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        Page<JobSummaryResponse> page = jobService.listJobs(status, priority, type, tenantId, pageable);
+        return ResponseEntity.ok(page);
+    }
+
+    @PostMapping("/{id}/cancel")
+    @Operation(summary = "Cancel a job", description = "Transitions a job to CANCELLED state if it is in a cancellable state.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Job cancelled successfully"),
+            @ApiResponse(responseCode = "404", description = "Job not found",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "409", description = "Job cannot be cancelled from its current state",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    })
+    public ResponseEntity<JobResponse> cancelJob(@PathVariable UUID id) {
+        log.info("Received cancel request for job: id={}", id);
+        JobResponse response = jobService.cancelJob(id);
+        return ResponseEntity.ok(response);
+    }
+}

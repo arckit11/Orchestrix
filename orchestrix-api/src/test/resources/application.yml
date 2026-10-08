@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: orchestrix-api-test
+  datasource:
+    # Datasource URL is set dynamically by TestcontainersConfiguration
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
