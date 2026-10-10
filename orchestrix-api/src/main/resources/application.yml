@@ -31,6 +31,30 @@ spring:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+orchestrix:
+  kafka:
+    topics:
+      jobs: ${ORCHESTRIX_TOPIC_JOBS:orchestrix.jobs}
+      jobs-dlq: ${ORCHESTRIX_TOPIC_JOBS_DLQ:orchestrix.jobs.dlq}
+    partitions: ${ORCHESTRIX_TOPIC_PARTITIONS:6}
+    replication-factor: ${ORCHESTRIX_TOPIC_REPLICATION_FACTOR:1}
+  outbox:
+    publisher:
+      enabled: ${OUTBOX_PUBLISHER_ENABLED:true}
+      fixed-delay: ${OUTBOX_PUBLISHER_FIXED_DELAY:1000}
+      batch-size: ${OUTBOX_PUBLISHER_BATCH_SIZE:50}
+      max-attempts: ${OUTBOX_PUBLISHER_MAX_ATTEMPTS:5}
 
 management:
   endpoints:

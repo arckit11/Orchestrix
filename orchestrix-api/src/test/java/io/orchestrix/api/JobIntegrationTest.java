@@ -49,10 +49,14 @@ class JobIntegrationTest {
     private JobRepository jobRepository;
 
     @Autowired
+    private io.orchestrix.core.outbox.OutboxEventRepository outboxEventRepository;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void setUp() {
+        outboxEventRepository.deleteAll();
         jobRepository.deleteAll();
     }
 

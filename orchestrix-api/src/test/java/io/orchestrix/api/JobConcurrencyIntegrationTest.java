@@ -63,8 +63,12 @@ class JobConcurrencyIntegrationTest {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private io.orchestrix.core.outbox.OutboxEventRepository outboxEventRepository;
+
     @BeforeEach
     void setUp() {
+        outboxEventRepository.deleteAll();
         jobRepository.deleteAll();
     }
 

@@ -115,16 +115,27 @@ Run a full clean build and execute all module tests:
 
 ## Documentation Links
 
-- [Architecture Blueprint](ARCHITECTURE.md)
+- [Architecture Overview & Blueprint](docs/architecture.md)
+- [Transactional Outbox Pattern](docs/outbox-pattern.md)
+- [Job State Machine Specification](docs/job-state-machine.md)
 - [Coding Conventions & Standards](docs/coding-conventions.md)
 - [Architecture Decision Records (ADRs)](docs/adr/README.md)
   - [ADR 0001: Modular Monorepo Structure](docs/adr/0001-modular-monorepo-structure.md)
   - [ADR 0002: Technology Stack & Runtime Baseline](docs/adr/0002-technology-stack-and-runtime-baseline.md)
   - [ADR 0003: API Boundary & Data Contract Rules](docs/adr/0003-api-boundary-and-data-contract-rules.md)
+  - [ADR 0004: Event Streaming Infrastructure: Kafka vs. RabbitMQ vs. PostgreSQL Queues](docs/adr/0004-kafka-over-rabbitmq.md)
+  - [ADR 0005: Kafka Topic Partitioning Strategy and Message Key Design](docs/adr/0005-kafka-partitioning.md)
 
 ---
 
-## Current Status & Next Phase
+## Current Status & Roadmap
 
 - [x] **Phase 0:** Repository initialization, multi-module architecture, environment verification, coding standards, ADRs, and container definitions.
-- [ ] **Phase 1 (Upcoming):** Job Ingestion API, Domain Entities, Database Migrations (Liquibase/Flyway), and Idempotency Layer.
+- [x] **Phase 1:** Job Domain Entity, REST API (`/api/v1/jobs`), PostgreSQL persistence, Flyway migrations, RFC 7807 Problem Details, pagination/filtering, and Testcontainers test suite.
+- [x] **Phase 2:** Job finite state machine (`JobStateMachine`), lifecycle transitions, optimistic concurrency control via PostgreSQL `@Version`, and concurrent race condition test suite.
+- [x] **Phase 3:** Event-driven architecture with Apache Kafka (`orchestrix.jobs`), Flyway `outbox_events` migration, Transactional Outbox Pattern ensuring atomic ingestion, concurrent `OutboxPublisher` with PostgreSQL `FOR UPDATE SKIP LOCKED`, and at-least-once delivery guarantees.
+- [ ] **Phase 4 (Planned):** Distributed worker daemon fleet (`orchestrix-worker`) consuming from Kafka, task executors, and job execution pipeline.
+- [ ] **Phase 5 (Planned):** Distributed locking and idempotency layer via Redis / Redisson.
+- [ ] **Phase 6 (Planned):** Exponential backoff retry policies, DLQ processing, and poison pill isolation.
+- [ ] **Phase 7 (Planned):** Delayed and cron scheduling.
+- [ ] **Phase 8 (Planned):** Workflow DAG engine and step dependency coordination.

@@ -1,14 +1,21 @@
 package io.orchestrix.api.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
 import io.orchestrix.api.mapper.JobMapper;
 import io.orchestrix.common.error.ResourceNotFoundException;
+import io.orchestrix.common.util.CorrelationIdContext;
 import io.orchestrix.core.domain.InvalidStateTransitionException;
 import io.orchestrix.core.domain.Job;
 import io.orchestrix.core.domain.JobPriority;
 import io.orchestrix.core.domain.JobStatus;
+import io.orchestrix.core.event.JobSubmittedEvent;
+import io.orchestrix.core.outbox.OutboxEvent;
+import io.orchestrix.core.outbox.OutboxEventRepository;
+import io.orchestrix.core.outbox.OutboxStatus;
 import io.orchestrix.core.repository.JobRepository;
 import io.orchestrix.core.repository.JobSpecifications;
 import org.slf4j.Logger;
@@ -27,14 +34,8 @@ import java.util.UUID;
  * <p>Transaction Boundary Design:
  * Write operations ({@link #createJob}, {@link #transitionJob}, and {@link #cancelJob})
  * are encapsulated within a {@link Transactional} boundary to guarantee atomicity.
- * For state transitions, the transaction loads the entity, invokes the domain state machine,
- * and flushes changes to PostgreSQL. Under optimistic locking, Hibernate issues:
- * <pre>
- *   UPDATE jobs SET status = ?, version = version + 1, updated_at = ?
- *   WHERE id = ? AND version = ?
- * </pre>
- * If another concurrent transaction committed first, 0 rows are updated, triggering
- * an optimistic concurrency exception and rolling back the transaction immediately.</p>
+ * In {@link #createJob}, the {@link Job} entity and its corresponding {@link OutboxEvent}
+ * are persisted inside the SAME database transaction to satisfy the Transactional Outbox Pattern.</p>
  */
 @Service
 public class JobService {
@@ -42,15 +43,22 @@ public class JobService {
     private static final Logger log = LoggerFactory.getLogger(JobService.class);
 
     private final JobRepository jobRepository;
+    private final OutboxEventRepository outboxEventRepository;
     private final JobMapper jobMapper;
+    private final ObjectMapper objectMapper;
 
-    public JobService(JobRepository jobRepository, JobMapper jobMapper) {
+    public JobService(JobRepository jobRepository,
+                      OutboxEventRepository outboxEventRepository,
+                      JobMapper jobMapper,
+                      ObjectMapper objectMapper) {
         this.jobRepository = jobRepository;
+        this.outboxEventRepository = outboxEventRepository;
         this.jobMapper = jobMapper;
+        this.objectMapper = objectMapper;
     }
 
     /**
-     * Creates a new job in CREATED state and persists it.
+     * Creates a new job in CREATED state and atomically creates a PENDING outbox event.
      *
      * @param request the validated job creation request
      * @return the full job response DTO
@@ -62,8 +70,29 @@ public class JobService {
         Job job = jobMapper.toEntity(request, jobId);
         Job saved = jobRepository.save(job);
 
-        log.info("Job created: id={}, type={}, tenant={}, priority={}, version={}",
-                saved.getId(), saved.getType(), saved.getTenantId(), saved.getPriority(), saved.getVersion());
+        // Atomically record Transactional Outbox event in the same database transaction
+        String correlationId = CorrelationIdContext.getOrGenerate();
+        JobSubmittedEvent event = JobSubmittedEvent.fromJob(saved, correlationId);
+        String eventPayload;
+        try {
+            eventPayload = objectMapper.writeValueAsString(event);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to serialize JobSubmittedEvent payload for job " + saved.getId(), e);
+        }
+
+        OutboxEvent outboxEvent = OutboxEvent.builder()
+                .id(UUID.randomUUID())
+                .aggregateType("JOB")
+                .aggregateId(saved.getId())
+                .eventType(JobSubmittedEvent.EVENT_TYPE)
+                .payload(eventPayload)
+                .status(OutboxStatus.PENDING)
+                .build();
+
+        outboxEventRepository.save(outboxEvent);
+
+        log.info("Job created with outbox event: id={}, type={}, tenant={}, priority={}, version={}, outboxEventId={}",
+                saved.getId(), saved.getType(), saved.getTenantId(), saved.getPriority(), saved.getVersion(), outboxEvent.getId());
 
         return jobMapper.toResponse(saved);
     }
