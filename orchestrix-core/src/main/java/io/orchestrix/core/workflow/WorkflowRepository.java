@@ -1,5 +1,7 @@
 package io.orchestrix.core.workflow;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -8,6 +10,8 @@ import java.util.List;
 import java.util.UUID;
 
 public interface WorkflowRepository extends JpaRepository<Workflow, UUID> {
+
+    Page<Workflow> findByTenantId(String tenantId, Pageable pageable);
 
     /** RUNNING workflows whose steps have all completed, or where any step has ended unsuccessfully. */
     @Query(value = """

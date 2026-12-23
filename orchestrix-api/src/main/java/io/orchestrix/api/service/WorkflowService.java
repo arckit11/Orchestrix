@@ -2,6 +2,7 @@ package io.orchestrix.api.service;
 
 import io.orchestrix.api.dto.CreateWorkflowRequest;
 import io.orchestrix.api.dto.WorkflowResponse;
+import io.orchestrix.api.dto.WorkflowSummaryResponse;
 import io.orchestrix.api.mapper.JobMapper;
 import io.orchestrix.common.error.ConflictException;
 import io.orchestrix.common.error.ErrorCode;
@@ -19,6 +20,8 @@ import io.orchestrix.core.workflow.JobDependencyRepository;
 import io.orchestrix.core.workflow.Workflow;
 import io.orchestrix.core.workflow.WorkflowRepository;
 import io.orchestrix.core.workflow.WorkflowStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -93,6 +96,29 @@ public class WorkflowService {
     @Transactional(readOnly = true)
     public WorkflowResponse get(UUID id) {
         return toResponse(find(id));
+    }
+
+    /** @param tenantId tenant to list, or null for all */
+    @Transactional(readOnly = true)
+    public Page<WorkflowSummaryResponse> list(String tenantId, Pageable pageable) {
+        Page<Workflow> page = tenantId == null
+                ? workflowRepository.findAll(pageable)
+                : workflowRepository.findByTenantId(tenantId, pageable);
+        Map<UUID, long[]> counts = new HashMap<>(); // workflow id -> {total, completed}
+        if (page.hasContent()) {
+            for (Object[] row : jobRepository.countStepsByWorkflow(page.map(Workflow::getId).getContent())) {
+                long[] count = counts.computeIfAbsent((UUID) row[0], id -> new long[2]);
+                count[0] += (long) row[2];
+                if (row[1] == JobStatus.COMPLETED) {
+                    count[1] += (long) row[2];
+                }
+            }
+        }
+        return page.map(w -> {
+            long[] count = counts.getOrDefault(w.getId(), new long[2]);
+            return new WorkflowSummaryResponse(w.getId(), w.getTenantId(), w.getName(), w.getStatus(),
+                    w.getCreatedAt(), count[0], count[1]);
+        });
     }
 
     @Transactional

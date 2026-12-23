@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -17,14 +18,21 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * API key security.
  *
  * <ul>
- *   <li>Health, info and API documentation are public.</li>
+ *   <li>Health, info, API documentation and the dashboard's static files are public; the dashboard
+ *       holds no data of its own and calls the API with the user's key.</li>
  *   <li>Other actuator endpoints and manual state transitions need the admin key.</li>
  *   <li>Everything else needs any valid key; controllers enforce tenant isolation.</li>
  * </ul>
@@ -34,6 +42,11 @@ import java.io.IOException;
 @EnableConfigurationProperties(ApiSecurityProperties.class)
 public class SecurityConfig {
 
+    private static final List<String> DASHBOARD_PATHS = List.of("/", "/index.html", "/favicon.svg", "/assets/**");
+
+    private static final String CONTENT_SECURITY_POLICY =
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ApiSecurityProperties properties,
                                                    ObjectMapper objectMapper) throws Exception {
@@ -41,7 +54,12 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
-                .logout(AbstractHttpConfigurer::disable);
+                .logout(AbstractHttpConfigurer::disable)
+                // Not applied to Swagger UI, which needs inline styles
+                .headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                        new OrRequestMatcher(DASHBOARD_PATHS.stream().map(AntPathRequestMatcher::new)
+                                .collect(Collectors.toList())),
+                        new StaticHeadersWriter("Content-Security-Policy", CONTENT_SECURITY_POLICY))));
 
         if (!properties.enabled()) {
             return http.authorizeHttpRequests(auth -> auth.anyRequest().permitAll()).build();
@@ -57,6 +75,7 @@ public class SecurityConfig {
                 .addFilterBefore(new ApiKeyAuthFilter(principals), UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(HttpMethod.GET, DASHBOARD_PATHS.toArray(String[]::new)).permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info",
                                 "/swagger-ui.html", "/swagger-ui/**", "/api-docs/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")

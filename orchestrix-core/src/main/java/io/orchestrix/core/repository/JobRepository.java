@@ -13,6 +13,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -79,6 +80,30 @@ public interface JobRepository extends JpaRepository<Job, UUID>, JpaSpecificatio
             where j.id = :id and j.status = io.orchestrix.core.domain.JobStatus.CREATED
             """)
     int markQueued(@Param("id") UUID id, @Param("now") Instant now);
+
+    /** One row per status: the status and how many jobs have it. */
+    @Query("select j.status, count(j) from Job j group by j.status")
+    List<Object[]> countByStatus();
+
+    @Query("select j.status, count(j) from Job j where j.tenantId = :tenantId group by j.status")
+    List<Object[]> countByStatus(@Param("tenantId") String tenantId);
+
+    /** One row per non-empty hour: its start in epoch seconds and the jobs created in it. */
+    @Query(value = """
+            SELECT CAST(FLOOR(EXTRACT(EPOCH FROM created_at) / 3600) * 3600 AS BIGINT), COUNT(*)
+            FROM jobs WHERE created_at >= :since GROUP BY 1
+            """, nativeQuery = true)
+    List<Object[]> countCreatedPerHour(@Param("since") Instant since);
+
+    @Query(value = """
+            SELECT CAST(FLOOR(EXTRACT(EPOCH FROM created_at) / 3600) * 3600 AS BIGINT), COUNT(*)
+            FROM jobs WHERE created_at >= :since AND tenant_id = :tenantId GROUP BY 1
+            """, nativeQuery = true)
+    List<Object[]> countCreatedPerHour(@Param("since") Instant since, @Param("tenantId") String tenantId);
+
+    /** One row per workflow and status: workflow id, status and count. */
+    @Query("select j.workflowId, j.status, count(j) from Job j where j.workflowId in :ids group by j.workflowId, j.status")
+    List<Object[]> countStepsByWorkflow(@Param("ids") Collection<UUID> ids);
 
     Page<Job> findByStatus(JobStatus status, Pageable pageable);
 

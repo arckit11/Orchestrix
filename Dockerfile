@@ -3,7 +3,10 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 ARG MODULE
 WORKDIR /src
 COPY . .
-RUN mvn -B -q -pl "orchestrix-${MODULE}" -am package -DskipTests
+# The cache mount keeps downloaded dependencies between builds. maven.test.skip also
+# skips resolving test libraries, which the image does not need.
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -q -pl "orchestrix-${MODULE}" -am package -Dmaven.test.skip=true
 
 FROM eclipse-temurin:21-jre-alpine
 ARG MODULE

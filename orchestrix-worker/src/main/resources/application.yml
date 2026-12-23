@@ -44,6 +44,9 @@ spring:
       properties:
         # Must stay above orchestrix.worker.execution-timeout
         max.poll.interval.ms: 300000
+        # With the default eager protocol, every consumer stops while a rebalance waits for
+        # one that is busy with a long job. Cooperative rebalancing lets the others carry on.
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
     listener:
       ack-mode: manual
     producer:

@@ -4,6 +4,7 @@
 
 ```mermaid
 flowchart LR
+    Browser([Dashboard]) -->|API key| API
     Client([HTTP client]) -->|API key| API[orchestrix-api]
     API -->|job + outbox event, one transaction| PG[(PostgreSQL)]
     API -->|OutboxPublisher| K{{Kafka: orchestrix.jobs}}
@@ -17,7 +18,7 @@ flowchart LR
 |---|---|
 | `orchestrix-common` | Error model and correlation-id context |
 | `orchestrix-core` | Entities, state machine, repositories, Flyway migrations, `JobDispatcher` |
-| `orchestrix-api` | REST API, API-key security, outbox publisher |
+| `orchestrix-api` | REST API, web dashboard, API-key security, outbox publisher |
 | `orchestrix-worker` | Kafka consumer, job handlers, retries, scheduler |
 
 PostgreSQL is the source of truth. Kafka messages only say "job X is ready"; the worker reads the job
@@ -64,6 +65,9 @@ handled by one worker.
 - **Idempotent submission.** An `Idempotency-Key` header is unique per tenant in PostgreSQL.
 - **Cooperative cancellation.** Cancelling a running job interrupts its thread. A handler that ignores
   interrupts keeps running, but its result is discarded.
+- **A long job holds its Kafka partition.** A consumer runs one job at a time, so later jobs on the
+  same partition wait for it. Other partitions carry on, also while workers join or leave, because the
+  group uses cooperative rebalancing. Add partitions and workers if long jobs are common.
 - **Priority** is stored and reported but does not reorder execution.
 - **The API publishes all events**, so retries and schedules need at least one API instance running.
 
@@ -71,7 +75,9 @@ handled by one worker.
 
 API keys come in `X-API-Key` or `Authorization: Bearer`. A tenant key is limited to that tenant's jobs,
 workflows and schedules. The admin key covers all tenants, manual state transitions and metrics.
-Health and API documentation are public. The worker's actuator port has no authentication and must not
+Health, API documentation and the
+dashboard's static files are public; the data the dashboard shows needs a key, and its pages are served
+with a Content-Security-Policy that allows only their own scripts. The worker's actuator port has no authentication and must not
 be exposed publicly. TLS is expected to be terminated in front of the applications.
 
 ## 6. Observability

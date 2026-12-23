@@ -11,6 +11,7 @@ Orchestrix is a resilient, horizontally scalable distributed job and workflow or
 - **Decoupled Architecture:** Independently scalable REST API ingestion gateway (`orchestrix-api`) and background execution worker fleet (`orchestrix-worker`).
 - **Resilience by Design:** At-least-once task delivery, distributed lease coordination, exponential backoff with jitter, and dead-letter queues.
 - **Modern Concurrency:** Java 21 Virtual Threads for lightweight, high-throughput concurrent I/O.
+- **Web Dashboard:** Submit, follow and retry jobs, build workflow graphs and manage cron schedules in the browser.
 - **Enterprise Observability:** Micrometer metrics exported to Prometheus and visualized with Grafana dashboards.
 - **Clean Architecture & Strict Type Boundaries:** Entities are shielded behind immutable DTO records and strongly-typed domain boundaries.
 
@@ -68,7 +69,8 @@ docker compose up -d                       # infrastructure only
 ./mvnw spring-boot:run -pl orchestrix-worker   # in a second terminal
 ```
 
-- API: `http://localhost:8080`, Swagger UI at `/swagger-ui.html`
+- Dashboard: `http://localhost:8080`
+- API: `http://localhost:8080/api/v1`, Swagger UI at `/swagger-ui.html`
 - Worker health: `http://localhost:8081/actuator/health`
 - Grafana: `http://localhost:3000` (admin / admin), Prometheus: `http://localhost:9090`
 
@@ -78,6 +80,24 @@ If port 5432 is already taken, set `POSTGRES_PORT` and `DB_PORT` to the same fre
 ```bash
 ./mvnw clean verify       # needs Docker for Testcontainers
 ```
+
+---
+
+## Dashboard
+
+Open `http://localhost:8080` and sign in with an API key from `.env`: the admin key shows every
+tenant, a tenant key shows only that tenant. The key is kept in the browser tab's session storage and
+is forgotten when the tab closes.
+
+| Page | What you can do |
+|---|---|
+| Overview | Job counts by status, jobs created per hour, recent jobs |
+| Jobs | Filter, submit, inspect payload, result and error, cancel, retry, run again |
+| Workflows | Build a multi-step workflow and watch its dependency graph |
+| Schedules | Create, pause, resume and delete cron schedules |
+
+The pages are plain HTML, CSS and JavaScript in `orchestrix-api/src/main/resources/static`, served by
+the API. There is no separate frontend build.
 
 ---
 
@@ -110,8 +130,9 @@ curl -X POST localhost:8080/api/v1/schedules -H "$KEY" -H "$JSON" \
 | `GET /api/v1/jobs`, `GET /api/v1/jobs/{id}` | List and inspect, including result and last error |
 | `POST /api/v1/jobs/{id}/cancel` | Cancel |
 | `POST /api/v1/jobs/{id}/transition` | Manual state change (admin key) |
-| `POST /api/v1/workflows`, `GET /{id}`, `POST /{id}/cancel` | Workflows |
+| `POST /api/v1/workflows`, `GET`, `GET /{id}`, `POST /{id}/cancel` | Workflows |
 | `POST /api/v1/schedules`, `GET`, `DELETE /{id}`, `POST /{id}/pause` and `/resume` | Cron schedules |
+| `GET /api/v1/stats`, `GET /api/v1/me` | Job counts; who the key belongs to |
 
 ## Adding a job type
 
