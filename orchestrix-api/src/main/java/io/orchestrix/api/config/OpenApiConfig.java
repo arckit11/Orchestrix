@@ -10,16 +10,16 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class OpenApiConfig {
 
-    @Bean
-    public OpenAPI orchestrixOpenAPI() {
-        return new OpenAPI()
-                .info(new Info()
-                        .title("Orchestrix API")
-                        .description("Distributed Job and Workflow Orchestration Platform REST API")
-                        .version("1.0.0")
-                        .contact(new Contact()
-                                .name("Orchestrix Engineering"))
-                        .license(new License()
-                                .name("MIT")));
-    }
+        @Bean
+        public OpenAPI orchestrixOpenAPI() {
+                return new OpenAPI()
+                                .info(new Info()
+                                                .title("Orchestrix API")
+                                                .description("Distributed Job and Workflow Orchestration Platform REST API")
+                                                .version("1.0.0")
+                                                .contact(new Contact()
+                                                                .name("Orchestrix Engineering"))
+                                                .license(new License()
+                                                                .name("MIT")));
+        }
 }
