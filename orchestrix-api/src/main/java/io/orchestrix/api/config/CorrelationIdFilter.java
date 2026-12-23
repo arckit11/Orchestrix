@@ -12,6 +12,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * HTTP filter extracting or assigning a correlation ID to every incoming request.
@@ -20,6 +21,8 @@ import java.util.UUID;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class CorrelationIdFilter extends OncePerRequestFilter {
+
+    private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -30,7 +33,8 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
             if (correlationId == null || correlationId.isBlank()) {
                 correlationId = request.getHeader(CorrelationIdContext.ALT_HEADER_NAME);
             }
-            if (correlationId == null || correlationId.isBlank()) {
+            // The value is logged and stored, so anything long or unusual is replaced
+            if (correlationId == null || !SAFE_ID.matcher(correlationId).matches()) {
                 correlationId = UUID.randomUUID().toString();
             }
 

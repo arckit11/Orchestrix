@@ -15,6 +15,14 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+orchestrix:
+  security:
+    enabled: false
+  outbox:
+    publisher:
+      # Tests publish explicitly, so job states do not change underneath them
+      enabled: false
+
 management:
   endpoints:
     web:

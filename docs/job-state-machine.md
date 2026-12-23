@@ -44,7 +44,7 @@ stateDiagram-v2
 | `QUEUED` | Ready | Job has been placed in the work queue and is awaiting an available worker thread/process. | No | Yes |
 | `RUNNING` | Active | Job is actively being processed by a worker. Heartbeats and progress may be tracked. | No | Yes |
 | `RETRYING` | Intermediate | Job execution failed with an eligible retry condition. Waiting before re-enqueuing or exhaustion. | No | No |
-| `FAILED` | Transient Failure | Job run failed or crashed. Can be scheduled for a retry attempt. | No | No |
+| `FAILED` | Permanent Failure | A non-retryable error. An admin can still move it to `RETRYING`. | No | No |
 | `COMPLETED` | Final Success | Job finished successfully. No further processing is permitted. | **Yes** | No |
 | `CANCELLED` | Final Abort | Job was explicitly aborted by a client or operator. No further processing is permitted. | **Yes** | No |
 | `DEAD_LETTER`| Final Exhaustion | Job exhausted all retry attempts or suffered an unrecoverable poison-pill error. Requires manual intervention. | **Yes** | No |
@@ -52,6 +52,9 @@ stateDiagram-v2
 ---
 
 ## 3. Valid Transitions Matrix
+
+Workers drive these transitions automatically. `POST /api/v1/jobs/{id}/transition` performs them by hand
+and requires the admin API key.
 
 Every state change must match an explicit directed edge in the transition graph:
 
@@ -62,7 +65,7 @@ Every state change must match an explicit directed edge in the transition graph:
 | `QUEUED` | `RUNNING` | Worker claims and begins executing the job. |
 | `QUEUED` | `CANCELLED` | Client or operator cancels while job is waiting in queue. |
 | `RUNNING` | `COMPLETED` | Worker completes execution successfully. |
-| `RUNNING` | `FAILED` | Worker encounters an error during execution. |
+| `RUNNING` | `FAILED` | Worker encounters a non-retryable error. |
 | `RUNNING` | `RETRYING` | Worker encounters a transient failure and initiates retry backoff. |
 | `RUNNING` | `CANCELLED` | Client or operator issues cancellation during active execution. |
 | `RETRYING` | `QUEUED` | Backoff delay elapses; job re-enters queue for another attempt. |
@@ -74,7 +77,7 @@ Every state change must match an explicit directed edge in the transition graph:
 
 ## 4. Invalid Transitions and Rejection Model
 
-Any transition not in the matrix above is strictly forbidden and produces an `InvalidStateTransitionException` (`HTTP 409 Conflict`), returning an RFC 7807 problem details response with error code `ORCH-4091`.
+Any transition not in the matrix above is strictly forbidden and produces an `InvalidStateTransitionException` (`HTTP 409 Conflict`), returning a structured error response with error code `ORCH-4091`.
 
 ### Representative Forbidden Transitions:
 
@@ -90,11 +93,10 @@ Any transition not in the matrix above is strictly forbidden and produces an `In
 
 ```json
 {
-  "type": "about:blank",
-  "title": "Invalid State Transition",
   "status": 409,
-  "detail": "Cannot transition job '550e8400-e29b-41d4-a716-446655440000' from COMPLETED to RUNNING. Valid target states: none (terminal state)",
-  "instance": "/api/v1/jobs/550e8400-e29b-41d4-a716-446655440000/transition",
+  "error": "Conflict",
+  "message": "Cannot transition job 550e8400-e29b-41d4-a716-446655440000 from COMPLETED to RUNNING",
+    "path": "/api/v1/jobs/550e8400-e29b-41d4-a716-446655440000/transition",
   "errorCode": "ORCH-4091",
   "timestamp": "2026-10-08T15:00:00Z"
 }

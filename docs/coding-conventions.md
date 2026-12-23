@@ -25,11 +25,11 @@ io.orchestrix
 │   ├── dto
 │   ├── exception
 │   └── service
-└── worker          # Worker daemon (Kafka listeners, task executors, distributed locks, retry policies)
+└── worker          # Worker daemon (Kafka listener, job handlers, scheduler)
     ├── config
-    ├── consumer
-    ├── engine
-    └── lock
+    ├── execution
+    ├── handler
+    └── scheduler
 ```
 
 ### Dependency Flow Rules
@@ -62,7 +62,7 @@ io.orchestrix
 1. **Explicit Failure Handling:** Never silently swallow exceptions (`catch (Exception e) {}` is strictly forbidden). If an exception is caught, it must either be handled, enriched, or propagated with context.
 2. **Standardized Error Hierarchy:**
    - Base domain exception: `OrchestrixException` (carries machine-readable `ErrorCode`).
-   - Domain-specific subtypes: `ResourceNotFoundException`, `ConflictException`, `ValidationException`.
+   - Domain-specific subtypes: `ResourceNotFoundException`, `ConflictException`.
 3. **Structured API Error Responses:** All HTTP error responses must adhere to `ErrorResponse` (RFC 7807 compatible), including:
    - Unique machine-readable error code (e.g., `ORCH-4040`)
    - Human-readable message

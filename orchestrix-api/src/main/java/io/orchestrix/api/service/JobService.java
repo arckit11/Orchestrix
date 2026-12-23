@@ -2,30 +2,42 @@ package io.orchestrix.api.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
 import io.orchestrix.api.mapper.JobMapper;
+import io.orchestrix.common.error.ConflictException;
+import io.orchestrix.common.error.ErrorCode;
 import io.orchestrix.common.error.ResourceNotFoundException;
 import io.orchestrix.common.util.CorrelationIdContext;
+import io.orchestrix.core.dispatch.JobDispatcher;
 import io.orchestrix.core.domain.InvalidStateTransitionException;
 import io.orchestrix.core.domain.Job;
 import io.orchestrix.core.domain.JobPriority;
 import io.orchestrix.core.domain.JobStatus;
 import io.orchestrix.core.event.JobSubmittedEvent;
-import io.orchestrix.core.outbox.OutboxEvent;
-import io.orchestrix.core.outbox.OutboxEventRepository;
-import io.orchestrix.core.outbox.OutboxStatus;
 import io.orchestrix.core.repository.JobRepository;
 import io.orchestrix.core.repository.JobSpecifications;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -34,7 +46,7 @@ import java.util.UUID;
  * <p>Transaction Boundary Design:
  * Write operations ({@link #createJob}, {@link #transitionJob}, and {@link #cancelJob})
  * are encapsulated within a {@link Transactional} boundary to guarantee atomicity.
- * In {@link #createJob}, the {@link Job} entity and its corresponding {@link OutboxEvent}
+ * In {@link #createJob}, the {@link Job} entity and its corresponding outbox event
  * are persisted inside the SAME database transaction to satisfy the Transactional Outbox Pattern.</p>
  */
 @Service
@@ -43,56 +55,104 @@ public class JobService {
     private static final Logger log = LoggerFactory.getLogger(JobService.class);
 
     private final JobRepository jobRepository;
-    private final OutboxEventRepository outboxEventRepository;
+    private final JobDispatcher jobDispatcher;
     private final JobMapper jobMapper;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate transaction;
+    private final Counter submitted;
 
     public JobService(JobRepository jobRepository,
-                      OutboxEventRepository outboxEventRepository,
+                      JobDispatcher jobDispatcher,
                       JobMapper jobMapper,
-                      ObjectMapper objectMapper) {
+                      ObjectMapper objectMapper,
+                      PlatformTransactionManager transactionManager,
+                      MeterRegistry meterRegistry) {
         this.jobRepository = jobRepository;
-        this.outboxEventRepository = outboxEventRepository;
+        this.jobDispatcher = jobDispatcher;
         this.jobMapper = jobMapper;
         this.objectMapper = objectMapper;
+        this.transaction = new TransactionTemplate(transactionManager);
+        this.submitted = meterRegistry.counter("orchestrix.jobs.submitted");
+    }
+
+    /** Result of an idempotent submission: {@code created} is false for a replayed request. */
+    public record Submission(JobResponse job, boolean created) {
     }
 
     /**
-     * Creates a new job in CREATED state and atomically creates a PENDING outbox event.
+     * Creates a new job in CREATED state. Unless it is scheduled for later, a PENDING outbox
+     * event is written in the same transaction.
      *
      * @param request the validated job creation request
      * @return the full job response DTO
      */
     @Transactional
     public JobResponse createJob(CreateJobRequest request) {
-        UUID jobId = UUID.randomUUID();
+        return persist(request, null, null);
+    }
 
-        Job job = jobMapper.toEntity(request, jobId);
-        Job saved = jobRepository.save(job);
-
-        // Atomically record Transactional Outbox event in the same database transaction
-        String correlationId = CorrelationIdContext.getOrGenerate();
-        JobSubmittedEvent event = JobSubmittedEvent.fromJob(saved, correlationId);
-        String eventPayload;
-        try {
-            eventPayload = objectMapper.writeValueAsString(event);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Failed to serialize JobSubmittedEvent payload for job " + saved.getId(), e);
+    /**
+     * Creates a job at most once per tenant and idempotency key. The unique index on
+     * {@code (tenant_id, idempotency_key)} settles concurrent submissions.
+     *
+     * @throws ConflictException if the key was already used for a different request
+     */
+    public Submission submitJob(CreateJobRequest request, String idempotencyKey) {
+        String hash = hash(request);
+        Optional<Submission> replay = findSubmission(request.tenantId(), idempotencyKey, hash);
+        if (replay.isPresent()) {
+            return replay.get();
         }
+        try {
+            return new Submission(transaction.execute(status -> persist(request, idempotencyKey, hash)), true);
+        } catch (DataIntegrityViolationException e) {
+            return findSubmission(request.tenantId(), idempotencyKey, hash).orElseThrow(() -> e);
+        }
+    }
 
-        OutboxEvent outboxEvent = OutboxEvent.builder()
-                .id(UUID.randomUUID())
-                .aggregateType("JOB")
-                .aggregateId(saved.getId())
-                .eventType(JobSubmittedEvent.EVENT_TYPE)
-                .payload(eventPayload)
-                .status(OutboxStatus.PENDING)
+    private Optional<Submission> findSubmission(String tenantId, String idempotencyKey, String hash) {
+        return jobRepository.findByTenantIdAndIdempotencyKey(tenantId, idempotencyKey).map(job -> {
+            if (!hash.equals(job.getRequestHash())) {
+                throw new ConflictException(ErrorCode.IDEMPOTENCY_CONFLICT,
+                        "Idempotency-Key was already used for a different request");
+            }
+            return new Submission(jobMapper.toResponse(job), false);
+        });
+    }
+
+    private String hash(CreateJobRequest request) {
+        try {
+            byte[] canonical = objectMapper.writer()
+                    .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                    .writeValueAsBytes(Arrays.asList(request.type(), request.payload(), request.effectivePriority(),
+                            request.scheduledAt(), request.maxAttempts()));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical));
+        } catch (JsonProcessingException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Failed to hash job request", e);
+        }
+    }
+
+    private JobResponse persist(CreateJobRequest request, String idempotencyKey, String requestHash) {
+        Job job = jobMapper.toBuilder(request, UUID.randomUUID())
+                .idempotency(idempotencyKey, requestHash)
+                .correlationId(CorrelationIdContext.getOrGenerate())
                 .build();
 
-        outboxEventRepository.save(outboxEvent);
+        // Delayed jobs are dispatched by the worker scheduler once they are due
+        Instant now = Instant.now();
+        boolean dueNow = job.getScheduledAt() == null || !job.getScheduledAt().isAfter(now);
+        if (dueNow) {
+            job.markDispatched(now);
+        }
 
-        log.info("Job created with outbox event: id={}, type={}, tenant={}, priority={}, version={}, outboxEventId={}",
-                saved.getId(), saved.getType(), saved.getTenantId(), saved.getPriority(), saved.getVersion(), outboxEvent.getId());
+        Job saved = jobRepository.save(job);
+        if (dueNow) {
+            jobDispatcher.enqueue(saved, JobSubmittedEvent.EVENT_TYPE);
+        }
+        submitted.increment();
+
+        log.info("Job created: id={}, type={}, tenant={}, priority={}, dueNow={}",
+                saved.getId(), saved.getType(), saved.getTenantId(), saved.getPriority(), dueNow);
 
         return jobMapper.toResponse(saved);
     }
@@ -159,6 +219,11 @@ public class JobService {
         Long initialVersion = job.getVersion();
 
         job.transitionTo(targetStatus);
+        if (targetStatus == JobStatus.QUEUED) {
+            // QUEUED means "on the queue", so a manual transition has to publish an event too
+            job.markDispatched(Instant.now());
+            jobDispatcher.enqueue(job, JobSubmittedEvent.EVENT_TYPE);
+        }
         Job saved = jobRepository.saveAndFlush(job);
 
         log.info("Job transition successful: id={}, previousStatus={}, targetStatus={}, initialVersion={}, newVersion={}",

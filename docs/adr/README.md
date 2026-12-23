@@ -20,3 +20,4 @@ Every record follows the standard format:
 - [ADR 0003: API Boundary and Data Contract Rules](0003-api-boundary-and-data-contract-rules.md)
 - [ADR 0004: Event Streaming Infrastructure: Kafka vs. RabbitMQ vs. PostgreSQL Queues](0004-kafka-over-rabbitmq.md) (also linked as `001-kafka-over-rabbitmq.md`)
 - [ADR 0005: Kafka Topic Partitioning Strategy and Message Key Design](0005-kafka-partitioning.md) (also linked as `003-kafka-partitioning.md`)
+- [ADR 0006: Execution Reliability: Locking, Idempotency and Retries](0006-execution-reliability.md)

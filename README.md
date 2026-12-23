@@ -23,7 +23,7 @@ Orchestrix is a resilient, horizontally scalable distributed job and workflow or
 - **Build System:** Apache Maven 3.9+
 - **Persistence:** PostgreSQL 16 / Spring Data JPA / HikariCP
 - **Message Broker:** Apache Kafka 7.6 (KRaft mode)
-- **Cache & Distributed Locking:** Redis 7 / Redisson
+- **Distributed Locking:** Redis 7 / Redisson
 - **Security:** Spring Security 6
 - **Observability:** Micrometer, Prometheus, Grafana
 - **Testing:** JUnit 5, AssertJ, Mockito, Testcontainers
@@ -34,108 +34,108 @@ Orchestrix is a resilient, horizontally scalable distributed job and workflow or
 
 ```
 orchestrix/
-├── pom.xml                               # Root reactor Maven build file
-├── mvnw                                  # Maven wrapper script
-├── .gitignore                            # Clean Git exclusion rules
-├── .env.example                          # Environment variable configuration template
-├── docker-compose.yml                    # Local infrastructure (PostgreSQL, Kafka, Redis, Prometheus, Grafana)
-├── ARCHITECTURE.md                       # Comprehensive architecture and distributed systems blueprint
-├── README.md                             # Project overview and run guide
-├── docs/
-│   ├── coding-conventions.md             # Code quality, package design, error handling, and testing standards
-│   └── adr/                              # Architecture Decision Records
-│       ├── README.md                     # ADR index and guidelines
-│       ├── 0001-modular-monorepo-structure.md
-│       ├── 0002-technology-stack-and-runtime-baseline.md
-│       └── 0003-api-boundary-and-data-contract-rules.md
-├── infra/
-│   └── prometheus/
-│       └── prometheus.yml                # Prometheus scrape targets for API & Worker
-├── orchestrix-common/                    # Shared DTO records, error codes, and exception models
-├── orchestrix-core/                      # Domain aggregate roots, state machine, repository interfaces
-├── orchestrix-api/                       # Spring Boot REST API application (port 8080)
-└── orchestrix-worker/                    # Spring Boot distributed worker daemon (port 8081)
+├── orchestrix-common/     # Error model and shared utilities
+├── orchestrix-core/       # Domain model, state machine, repositories, Flyway migrations
+├── orchestrix-api/        # REST API and outbox publisher (port 8080)
+├── orchestrix-worker/     # Job execution and scheduling (port 8081)
+├── infra/                 # Prometheus and Grafana configuration
+├── docs/                  # Architecture, state machine, outbox, ADRs
+├── docker-compose.yml     # PostgreSQL, Kafka, Redis, Prometheus, Grafana, optionally the apps
+└── Dockerfile             # Builds either application
 ```
-
----
-
-## Prerequisites
-
-- **Java Development Kit (JDK):** Version 21 or later
-- **Maven:** Version 3.9+ (or use the included `./mvnw`)
-- **Docker & Docker Compose:** For running local infrastructure dependencies
 
 ---
 
 ## Getting Started
 
-### 1. Clone & Configure Environment
+Needs JDK 21 and Docker with Compose.
+
+### 1. Configure
 ```bash
-git clone <repo-url> orchestrix
-cd orchestrix
-cp .env.example .env
+cp .env.example .env      # then change the API keys
 ```
 
-### 2. Start Local Infrastructure
-Start PostgreSQL, Apache Kafka, Redis, Prometheus, and Grafana using Docker Compose:
+### 2. Run everything in containers
 ```bash
-docker compose up -d
+docker compose --profile apps up -d --build
 ```
 
-Verify running containers:
+### Or run the applications from source
 ```bash
-docker compose ps
-```
-
-### 3. Build the Project
-Run a full clean build and execute all module tests:
-```bash
-./mvnw clean verify
-```
-
-### 4. Run the Applications
-
-#### Run the REST API Gateway:
-```bash
+docker compose up -d                       # infrastructure only
+./mvnw install -DskipTests                 # once, so that each module can be run on its own
 ./mvnw spring-boot:run -pl orchestrix-api
+./mvnw spring-boot:run -pl orchestrix-worker   # in a second terminal
 ```
-- API Base URL: `http://localhost:8080`
-- Actuator Health: `http://localhost:8080/actuator/health`
-- Prometheus Metrics: `http://localhost:8080/actuator/prometheus`
-- Swagger OpenAPI UI: `http://localhost:8080/swagger-ui.html`
 
-#### Run the Worker Daemon:
+- API: `http://localhost:8080`, Swagger UI at `/swagger-ui.html`
+- Worker health: `http://localhost:8081/actuator/health`
+- Grafana: `http://localhost:3000` (admin / admin), Prometheus: `http://localhost:9090`
+
+If port 5432 is already taken, set `POSTGRES_PORT` and `DB_PORT` to the same free port in `.env`.
+
+### Test
 ```bash
-./mvnw spring-boot:run -pl orchestrix-worker
+./mvnw clean verify       # needs Docker for Testcontainers
 ```
-- Worker Management Base: `http://localhost:8081`
-- Worker Actuator Health: `http://localhost:8081/actuator/health`
 
 ---
 
-## Documentation Links
+## Using the API
 
-- [Architecture Overview & Blueprint](docs/architecture.md)
-- [Transactional Outbox Pattern](docs/outbox-pattern.md)
-- [Job State Machine Specification](docs/job-state-machine.md)
-- [Coding Conventions & Standards](docs/coding-conventions.md)
-- [Architecture Decision Records (ADRs)](docs/adr/README.md)
-  - [ADR 0001: Modular Monorepo Structure](docs/adr/0001-modular-monorepo-structure.md)
-  - [ADR 0002: Technology Stack & Runtime Baseline](docs/adr/0002-technology-stack-and-runtime-baseline.md)
-  - [ADR 0003: API Boundary & Data Contract Rules](docs/adr/0003-api-boundary-and-data-contract-rules.md)
-  - [ADR 0004: Event Streaming Infrastructure: Kafka vs. RabbitMQ vs. PostgreSQL Queues](docs/adr/0004-kafka-over-rabbitmq.md)
-  - [ADR 0005: Kafka Topic Partitioning Strategy and Message Key Design](docs/adr/0005-kafka-partitioning.md)
+Send an API key in `X-API-Key`. The examples use the keys from `.env.example`.
+
+```bash
+KEY='X-API-Key: local-acme-key'
+JSON='Content-Type: application/json'
+
+# A job. The optional Idempotency-Key makes a repeated request return the same job.
+curl -X POST localhost:8080/api/v1/jobs -H "$KEY" -H "$JSON" -H 'Idempotency-Key: order-42' \
+  -d '{"tenantId":"tenant-acme","type":"echo","payload":{"hello":"world"}}'
+
+# A workflow: "second" starts after "first" completes
+curl -X POST localhost:8080/api/v1/workflows -H "$KEY" -H "$JSON" \
+  -d '{"tenantId":"tenant-acme","name":"demo","steps":[
+        {"name":"first","type":"sleep","payload":{"millis":1000}},
+        {"name":"second","type":"echo","payload":{},"dependsOn":["first"]}]}'
+
+# A schedule, every day at 02:00 (fields: second minute hour day month weekday)
+curl -X POST localhost:8080/api/v1/schedules -H "$KEY" -H "$JSON" \
+  -d '{"tenantId":"tenant-acme","name":"nightly","type":"echo","payload":{},"cron":"0 0 2 * * *"}'
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/jobs` | Submit; optional `priority`, `scheduledAt`, `maxAttempts` |
+| `GET /api/v1/jobs`, `GET /api/v1/jobs/{id}` | List and inspect, including result and last error |
+| `POST /api/v1/jobs/{id}/cancel` | Cancel |
+| `POST /api/v1/jobs/{id}/transition` | Manual state change (admin key) |
+| `POST /api/v1/workflows`, `GET /{id}`, `POST /{id}/cancel` | Workflows |
+| `POST /api/v1/schedules`, `GET`, `DELETE /{id}`, `POST /{id}/pause` and `/resume` | Cron schedules |
+
+## Adding a job type
+
+Built in: `echo` and `sleep`. For your own, add a Spring bean in `orchestrix-worker` that implements
+`JobHandler`. Handlers may run more than once, so make side effects idempotent.
+
+```java
+@Component
+public class EmailHandler implements JobHandler {
+    public String type() { return "email.send"; }
+
+    public Object execute(JobContext context) throws Exception {
+        // context.payload(), context.jobId(), context.attempt()
+        return Map.of("sent", true);
+    }
+}
+```
 
 ---
 
-## Current Status & Roadmap
+## Documentation
 
-- [x] **Phase 0:** Repository initialization, multi-module architecture, environment verification, coding standards, ADRs, and container definitions.
-- [x] **Phase 1:** Job Domain Entity, REST API (`/api/v1/jobs`), PostgreSQL persistence, Flyway migrations, RFC 7807 Problem Details, pagination/filtering, and Testcontainers test suite.
-- [x] **Phase 2:** Job finite state machine (`JobStateMachine`), lifecycle transitions, optimistic concurrency control via PostgreSQL `@Version`, and concurrent race condition test suite.
-- [x] **Phase 3:** Event-driven architecture with Apache Kafka (`orchestrix.jobs`), Flyway `outbox_events` migration, Transactional Outbox Pattern ensuring atomic ingestion, concurrent `OutboxPublisher` with PostgreSQL `FOR UPDATE SKIP LOCKED`, and at-least-once delivery guarantees.
-- [ ] **Phase 4 (Planned):** Distributed worker daemon fleet (`orchestrix-worker`) consuming from Kafka, task executors, and job execution pipeline.
-- [ ] **Phase 5 (Planned):** Distributed locking and idempotency layer via Redis / Redisson.
-- [ ] **Phase 6 (Planned):** Exponential backoff retry policies, DLQ processing, and poison pill isolation.
-- [ ] **Phase 7 (Planned):** Delayed and cron scheduling.
-- [ ] **Phase 8 (Planned):** Workflow DAG engine and step dependency coordination.
+- [Architecture](docs/architecture.md)
+- [Job state machine](docs/job-state-machine.md)
+- [Transactional outbox](docs/outbox-pattern.md)
+- [Coding conventions](docs/coding-conventions.md)
+- [Architecture decision records](docs/adr/README.md)

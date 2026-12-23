@@ -1,7 +1,7 @@
 package io.orchestrix.api.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.orchestrix.api.config.SecurityConfig;
+import io.orchestrix.api.security.SecurityConfig;
 import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
@@ -73,7 +73,8 @@ class JobControllerTest {
                 null,
                 Instant.now(),
                 Instant.now(),
-                0L
+                0L,
+                0, 3, null, null, null, null, null
         );
 
         when(jobService.createJob(any(CreateJobRequest.class))).thenReturn(response);
@@ -120,7 +121,8 @@ class JobControllerTest {
                 null,
                 Instant.now(),
                 Instant.now(),
-                0L
+                0L,
+                0, 3, null, null, null, null, null
         );
 
         when(jobService.getJob(id)).thenReturn(response);
@@ -189,7 +191,8 @@ class JobControllerTest {
                 null,
                 Instant.now(),
                 Instant.now(),
-                1L
+                1L,
+                0, 3, null, null, null, null, null
         );
 
         when(jobService.transitionJob(id, JobStatus.QUEUED)).thenReturn(response);
@@ -255,7 +258,8 @@ class JobControllerTest {
                 null,
                 Instant.now(),
                 Instant.now(),
-                1L
+                1L,
+                0, 3, null, null, null, null, null
         );
 
         when(jobService.cancelJob(id)).thenReturn(response);

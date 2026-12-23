@@ -2,6 +2,7 @@ package io.orchestrix.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.outbox.OutboxProperties;
 import io.orchestrix.api.outbox.OutboxPublisher;
@@ -29,6 +30,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -63,6 +65,9 @@ class OutboxPublisherIntegrationTest {
 
     @Autowired
     private OutboxPublisher outboxPublisher;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private OutboxProperties outboxProperties;
@@ -194,10 +199,14 @@ class OutboxPublisherIntegrationTest {
 
         OutboxPublisher failingPublisher = new OutboxPublisher(
                 outboxEventRepository,
+                jobRepository,
                 brokenKafkaTemplate,
                 outboxProperties,
                 objectMapper,
-                jobsTopic
+                transactionManager,
+                new SimpleMeterRegistry(),
+                jobsTopic,
+                jobsTopic + ".dlq"
         );
 
         // Trigger failing publisher

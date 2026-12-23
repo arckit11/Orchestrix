@@ -4,8 +4,12 @@ import io.orchestrix.api.dto.CreateJobRequest;
 import io.orchestrix.api.dto.JobResponse;
 import io.orchestrix.api.dto.JobSummaryResponse;
 import io.orchestrix.api.dto.TransitionJobRequest;
+import io.orchestrix.api.security.ApiPrincipal;
+import io.orchestrix.api.security.TenantAccess;
 import io.orchestrix.api.service.JobService;
+import io.orchestrix.common.error.ErrorCode;
 import io.orchestrix.common.error.ErrorResponse;
+import io.orchestrix.common.error.OrchestrixException;
 import io.orchestrix.core.domain.JobPriority;
 import io.orchestrix.core.domain.JobStatus;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,10 +28,12 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -57,10 +63,22 @@ public class JobController {
             @ApiResponse(responseCode = "400", description = "Validation error",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
-    public ResponseEntity<JobResponse> createJob(@Valid @RequestBody CreateJobRequest request) {
+    public ResponseEntity<JobResponse> createJob(
+            @Valid @RequestBody CreateJobRequest request,
+            @Parameter(description = "Repeating a request with the same key returns the original job")
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal ApiPrincipal principal
+    ) {
         log.debug("Received job creation request: type={}, tenant={}", request.type(), request.tenantId());
-        JobResponse response = jobService.createJob(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        TenantAccess.requireOwnTenant(principal, request.tenantId());
+        if (idempotencyKey == null) {
+            return ResponseEntity.status(HttpStatus.CREATED).body(jobService.createJob(request));
+        }
+        if (idempotencyKey.isBlank() || idempotencyKey.length() > 255) {
+            throw new OrchestrixException(ErrorCode.INVALID_REQUEST, "Idempotency-Key must be 1 to 255 characters");
+        }
+        JobService.Submission submission = jobService.submitJob(request, idempotencyKey);
+        return ResponseEntity.status(submission.created() ? HttpStatus.CREATED : HttpStatus.OK).body(submission.job());
     }
 
     @GetMapping("/{id}")
@@ -70,8 +88,10 @@ public class JobController {
             @ApiResponse(responseCode = "404", description = "Job not found",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
-    public ResponseEntity<JobResponse> getJob(@PathVariable UUID id) {
+    public ResponseEntity<JobResponse> getJob(@PathVariable UUID id,
+                                              @AuthenticationPrincipal ApiPrincipal principal) {
         JobResponse response = jobService.getJob(id);
+        TenantAccess.requireVisible(principal, response.tenantId(), "Job not found: " + id);
         return ResponseEntity.ok(response);
     }
 
@@ -83,9 +103,11 @@ public class JobController {
             @Parameter(description = "Filter by job priority") @RequestParam(required = false) JobPriority priority,
             @Parameter(description = "Filter by job type") @RequestParam(required = false) String type,
             @Parameter(description = "Filter by tenant ID") @RequestParam(required = false) String tenantId,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable,
+            @AuthenticationPrincipal ApiPrincipal principal
     ) {
-        Page<JobSummaryResponse> page = jobService.listJobs(status, priority, type, tenantId, pageable);
+        Page<JobSummaryResponse> page = jobService.listJobs(status, priority, type,
+                TenantAccess.scope(principal, tenantId), pageable);
         return ResponseEntity.ok(page);
     }
 
@@ -93,7 +115,8 @@ public class JobController {
     @Operation(
             summary = "Transition job state",
             description = "Transitions a job to a valid target status according to the state machine rules. " +
-                    "Enforces optimistic concurrency control; concurrent conflicting modifications yield 409 Conflict."
+                    "Enforces optimistic concurrency control; concurrent conflicting modifications yield 409 Conflict. " +
+                    "Requires the admin API key."
     )
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Job transitioned successfully"),
@@ -126,8 +149,12 @@ public class JobController {
             @ApiResponse(responseCode = "409", description = "Job cannot be cancelled from its current state or concurrent modification conflict",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
-    public ResponseEntity<JobResponse> cancelJob(@PathVariable UUID id) {
+    public ResponseEntity<JobResponse> cancelJob(@PathVariable UUID id,
+                                                 @AuthenticationPrincipal ApiPrincipal principal) {
         log.info("Received cancel request for job: id={}", id);
+        if (principal != null && !principal.admin()) {
+            TenantAccess.requireVisible(principal, jobService.getJob(id).tenantId(), "Job not found: " + id);
+        }
         JobResponse response = jobService.cancelJob(id);
         return ResponseEntity.ok(response);
     }

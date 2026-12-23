@@ -100,9 +100,11 @@ CREATE INDEX idx_outbox_events_aggregate
 
 ## 4. Outbox Publisher Implementation
 
-The `OutboxPublisher` runs on a configurable scheduled polling loop:
+The `OutboxPublisher` runs on a configurable scheduled polling loop. Each batch runs in one
+transaction, opened explicitly with a `TransactionTemplate` (calling a `@Transactional` method from
+within the same bean would bypass the transaction).
 
-1. **Polling:** Periodically selects a batch of pending events:
+1. **Polling:** Selects a batch of pending events:
    ```sql
    SELECT * FROM outbox_events
    WHERE status = 'PENDING'
@@ -110,25 +112,22 @@ The `OutboxPublisher` runs on a configurable scheduled polling loop:
    LIMIT :batchSize
    FOR UPDATE SKIP LOCKED;
    ```
-2. **Publishing:** For each acquired row, publishes a `ProducerRecord` to Kafka topic `orchestrix.jobs` with:
-   - **Key:** `aggregateId` (`jobId.toString()`) for consistent partition routing.
-   - **Headers:** `X-Event-Type`, `X-Aggregate-Id`, and distributed tracing `X-Correlation-Id`.
-   - **Payload:** Raw event JSON.
-3. **Acknowledgment:** Waits for broker confirmation with `acks=all` (synchronous `CompletableFuture.get(5, TimeUnit.SECONDS)`).
-4. **State Transition:** Updates the row status to `PUBLISHED` and sets `published_at = NOW()`.
-5. **Retention:** Published rows are **not deleted immediately**. They are retained for auditing, traceability, and operational debugging.
+2. **Publishing:** Sends each event to `orchestrix.jobs` (dead-letter events go to
+   `orchestrix.jobs.dlq`):
+   - **Key:** `jobId`, for consistent partition routing.
+   - **Headers:** `X-Event-Type`, `X-Aggregate-Id`, `X-Correlation-Id`.
+   - **Payload:** Event JSON.
+3. **Acknowledgment:** Waits up to 5 seconds for the broker (`acks=all`).
+4. **State transition:** Marks the event `PUBLISHED`, and the job `QUEUED` if it is still `CREATED`.
+5. **Retention:** Published rows are kept for `orchestrix.outbox.publisher.retention` (7 days), then
+   deleted.
 
 ---
 
 ## 5. Concurrency Strategy: `FOR UPDATE SKIP LOCKED`
 
-When multiple API gateway or outbox publisher instances run concurrently in a clustered environment:
-- Naive `SELECT ... WHERE status = 'PENDING'` leads to race conditions where multiple instances attempt to publish the identical outbox row.
-- Table-level or row-level blocking locks (`FOR UPDATE`) cause thread contention and lock wait stalls.
-- Orchestrix leverages PostgreSQL's **`FOR UPDATE SKIP LOCKED`**:
-  - Worker instance A locks rows 1 through 50.
-  - Worker instance B concurrently polling ignores rows locked by A and immediately selects rows 51 through 100 without blocking.
-  - This provides lock-free horizontal scalability across publisher nodes.
+When several publisher instances run, each locks its own batch until its transaction commits, and the
+others skip those rows instead of waiting or publishing them again.
 
 ---
 
@@ -136,29 +135,24 @@ When multiple API gateway or outbox publisher instances run concurrently in a cl
 
 | Failure Scenario | Behavior | State After Recovery |
 | :--- | :--- | :--- |
-| **PostgreSQL down during Job submission** | `JobService.createJob` fails; client receives HTTP 500 RFC 7807 problem details. | Zero state persisted. No orphan events. |
-| **Exception after Job save, before Outbox save** | Database transaction rolls back completely. | Zero jobs, zero outbox events in database. |
-| **Kafka broker unavailable** | `OutboxPublisher` catches broker exception, increments `attempts`, and leaves status `PENDING`. | Event remains in PostgreSQL. Retried automatically on subsequent poll cycles once Kafka recovers. |
-| **Publisher crashes during Kafka send** | Broker may or may not have received event; outbox row remains `PENDING`. | Restarted publisher queries `PENDING` events and publishes to Kafka. |
-| **Publisher crashes after Kafka send, before DB commit** | Event published to Kafka, but outbox status update was not committed. | Restarted publisher re-reads `PENDING` event and re-publishes to Kafka (**Duplicate publication**). |
+| **PostgreSQL down during job submission** | The client receives an HTTP 500. | Nothing persisted. |
+| **Exception after job save, before outbox save** | The transaction rolls back. | No job, no event. |
+| **Kafka broker unavailable** | The event stays `PENDING`, `attempts` is incremented, and the batch stops. There is no retry limit. | Published once Kafka recovers. |
+| **Event can never be published** (too large, unserializable, invalid topic) | After `max-attempts` it is marked `FAILED` and logged as an error. Other events continue. | Needs an operator. |
+| **Publisher crashes before Kafka acknowledges** | The row remains `PENDING`. | Published again. |
+| **Publisher crashes after Kafka send, before DB commit** | The status update is lost. | **Duplicate publication**. |
 
 ---
 
-## 7. Delivery Semantics: At-Least-Once Delivery
+## 7. Delivery Semantics: At-Least-Once
 
-Because of the failure scenario where a message is acknowledged by Kafka but the application process crashes before committing the `PUBLISHED` status update to PostgreSQL, **the system guarantees at-least-once delivery, NOT exactly-once delivery**.
-
-```
-PostgreSQL Outbox + Apache Kafka = At-Least-Once Delivery
-```
-
-Any claim of "out-of-the-box exactly-once processing" in this architecture is architecturally false. Duplicate events can and will occur during network splits, JVM restarts, or broker re-elections.
+Because a message can be acknowledged by Kafka just before the process crashes and loses the
+`PUBLISHED` update, delivery is **at-least-once, not exactly-once**.
 
 ---
 
-## 8. Why Idempotency Will Be Required in Phase 4
+## 8. How Workers Handle Duplicates
 
-Because duplicate events can arrive on the `orchestrix.jobs` topic, downstream worker consumers (scheduled for Phase 4) **must be designed to be idempotent**:
-1. Every event includes a unique `eventId` and `jobId`.
-2. Workers will record processed `eventId`s (or utilize Redis/PostgreSQL distributed locks and state transition checks).
-3. If an event is received twice, the worker detects that the job has already transitioned past `CREATED` / `QUEUED` and safely discards or acknowledges the duplicate without repeating work.
+A worker takes a Redis lock on the job and starts an attempt only if the job is `CREATED` or `QUEUED`.
+A duplicate message finds it `RUNNING` or finished and is acknowledged without doing anything. See
+[ADR 0006](adr/0006-execution-reliability.md).

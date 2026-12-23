@@ -31,6 +31,8 @@ public record JobSubmittedEvent(
 
     public static final String EVENT_TYPE = "JOB_SUBMITTED";
     public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final String RETRY_EVENT_TYPE = "JOB_RETRY";
+    public static final String DEAD_LETTER_EVENT_TYPE = "JOB_DEAD_LETTERED";
 
     public JobSubmittedEvent {
         Objects.requireNonNull(eventId, "eventId must not be null");
@@ -47,9 +49,13 @@ public record JobSubmittedEvent(
     }
 
     public static JobSubmittedEvent fromJob(Job job, String correlationId) {
+        return fromJob(job, correlationId, EVENT_TYPE);
+    }
+
+    public static JobSubmittedEvent fromJob(Job job, String correlationId, String eventType) {
         return builder()
                 .eventId(UUID.randomUUID())
-                .eventType(EVENT_TYPE)
+                .eventType(eventType)
                 .schemaVersion(CURRENT_SCHEMA_VERSION)
                 .jobId(job.getId())
                 .tenantId(job.getTenantId())

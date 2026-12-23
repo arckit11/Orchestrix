@@ -3,8 +3,11 @@ global:
   evaluation_interval: 10s
 
 scrape_configs:
+  # host.docker.internal reaches apps run on the host or published by the compose "apps" profile
   - job_name: 'orchestrix-api'
     metrics_path: '/actuator/prometheus'
+    authorization:
+      credentials_file: /tmp/admin-key
     static_configs:
       - targets: ['host.docker.internal:8080']
 

@@ -5,6 +5,11 @@ server:
 spring:
   application:
     name: orchestrix-api
+  config:
+    # Picks up .env from the repository root when run from there or from the module directory
+    import:
+      - "optional:file:.env[.properties]"
+      - "optional:file:../.env[.properties]"
   threads:
     virtual:
       enabled: true
@@ -38,6 +43,7 @@ spring:
       retries: 3
       properties:
         enable.idempotence: true
+        max.block.ms: 5000
         max.in.flight.requests.per.connection: 5
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -55,6 +61,12 @@ orchestrix:
       fixed-delay: ${OUTBOX_PUBLISHER_FIXED_DELAY:1000}
       batch-size: ${OUTBOX_PUBLISHER_BATCH_SIZE:50}
       max-attempts: ${OUTBOX_PUBLISHER_MAX_ATTEMPTS:5}
+      retention: ${OUTBOX_RETENTION:7d}
+  security:
+    enabled: ${ORCHESTRIX_SECURITY_ENABLED:true}
+    admin-api-key: ${ORCHESTRIX_ADMIN_API_KEY:}
+    # Comma-separated tenantId:key pairs
+    tenant-api-keys: ${ORCHESTRIX_API_KEYS:}
 
 management:
   endpoints:
@@ -66,9 +78,16 @@ management:
       show-details: when_authorized
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,db
   metrics:
     tags:
       application: ${spring.application.name}
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"
 
 springdoc:
   api-docs:

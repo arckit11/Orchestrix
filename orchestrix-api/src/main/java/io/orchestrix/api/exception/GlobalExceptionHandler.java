@@ -8,6 +8,9 @@ import io.orchestrix.common.error.ResourceNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -64,13 +67,34 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(OrchestrixException.class)
     public ResponseEntity<ErrorResponse> handleOrchestrixException(OrchestrixException ex, HttpServletRequest request) {
-        log.error("Domain exception: {} with code {}", ex.getMessage(), ex.getErrorCode(), ex);
-        ErrorResponse body = ErrorResponse.of(
-                ex.getErrorCode(),
-                HttpStatus.BAD_REQUEST.value(),
-                ex.getMessage(),
-                request.getRequestURI()
-        );
+        HttpStatus status = switch (ex.getErrorCode()) {
+            case FORBIDDEN -> HttpStatus.FORBIDDEN;
+            case INTERNAL_ERROR -> HttpStatus.INTERNAL_SERVER_ERROR;
+            default -> HttpStatus.BAD_REQUEST;
+        };
+        if (status.is5xxServerError()) {
+            log.error("Domain exception: {} with code {}", ex.getMessage(), ex.getErrorCode(), ex);
+        } else {
+            log.warn("Rejected request: {} with code {}", ex.getMessage(), ex.getErrorCode());
+        }
+        ErrorResponse body = ErrorResponse.of(ex.getErrorCode(), status.value(), ex.getMessage(), request.getRequestURI());
+        return ResponseEntity.status(status).body(body);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
+        log.warn("Constraint violation on path {}: {}", request.getRequestURI(), ex.getMessage());
+        ErrorResponse body = ErrorResponse.of(ErrorCode.RESOURCE_CONFLICT, HttpStatus.CONFLICT.value(),
+                "The request conflicts with existing data", request.getRequestURI());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    /** Thrown for an unknown sort or filter property. */
+    @ExceptionHandler({PropertyReferenceException.class, InvalidDataAccessApiUsageException.class})
+    public ResponseEntity<ErrorResponse> handleBadProperty(Exception ex, HttpServletRequest request) {
+        log.warn("Invalid query on path {}: {}", request.getRequestURI(), ex.getMessage());
+        ErrorResponse body = ErrorResponse.of(ErrorCode.INVALID_REQUEST, HttpStatus.BAD_REQUEST.value(),
+                "Invalid query parameter", request.getRequestURI());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
     }
 
@@ -117,6 +141,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGenericException(Exception ex, HttpServletRequest request) {
+        // Spring MVC's own exceptions (unknown path, wrong method or media type, ...) carry their status
+        if (ex instanceof org.springframework.web.ErrorResponse springError) {
+            int status = springError.getStatusCode().value();
+            log.warn("Request rejected with {} on path {}: {}", status, request.getRequestURI(), ex.getMessage());
+            ErrorCode code = status == 404 ? ErrorCode.RESOURCE_NOT_FOUND : ErrorCode.INVALID_REQUEST;
+            ErrorResponse body = ErrorResponse.of(code, status, springError.getBody().getDetail(), request.getRequestURI());
+            return ResponseEntity.status(status).headers(springError.getHeaders()).body(body);
+        }
         log.error("Unhandled server exception on path {}: {}", request.getRequestURI(), ex.getMessage(), ex);
         ErrorResponse body = ErrorResponse.of(
                 ErrorCode.INTERNAL_ERROR,

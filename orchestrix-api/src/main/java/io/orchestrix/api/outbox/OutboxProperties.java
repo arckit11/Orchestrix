@@ -3,6 +3,8 @@ package io.orchestrix.api.outbox;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
+
 /**
  * Configuration properties governing the Transactional Outbox publisher.
  */
@@ -26,9 +28,23 @@ public class OutboxProperties {
     private int batchSize = 50;
 
     /**
-     * Maximum publication attempts before marking an event FAILED.
+     * Attempts before an event with a permanent publication error is marked FAILED.
+     * Broker outages are retried without limit.
      */
     private int maxAttempts = 5;
+
+    /**
+     * How long published events are kept before cleanup.
+     */
+    private Duration retention = Duration.ofDays(7);
+
+    public Duration getRetention() {
+        return retention;
+    }
+
+    public void setRetention(Duration retention) {
+        this.retention = retention;
+    }
 
     public boolean isEnabled() {
         return enabled;

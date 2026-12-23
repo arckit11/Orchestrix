@@ -41,6 +41,27 @@ public record JobResponse(
         Instant updatedAt,
 
         @Schema(description = "Optimistic locking version")
-        Long version
+        Long version,
+
+        @Schema(description = "Execution attempts started so far")
+        int attempts,
+
+        @Schema(description = "Attempts allowed before the job is dead-lettered")
+        int maxAttempts,
+
+        @Schema(description = "When the next retry is due, while RETRYING")
+        Instant nextRetryAt,
+
+        @Schema(description = "Error from the most recent failed attempt")
+        String lastError,
+
+        @Schema(description = "Handler result (JSON), once COMPLETED")
+        Object result,
+
+        @Schema(description = "Owning workflow, if the job is a workflow step")
+        UUID workflowId,
+
+        @Schema(description = "Step name within the workflow")
+        String stepName
 ) {
 }

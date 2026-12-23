@@ -1,10 +1,12 @@
 package io.orchestrix.core.outbox;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -43,6 +45,11 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
      * @return list of matching events
      */
     List<OutboxEvent> findByAggregateId(UUID aggregateId);
+
+    /** Retention cleanup of successfully published events. */
+    @Modifying
+    @Query("delete from OutboxEvent e where e.status = io.orchestrix.core.outbox.OutboxStatus.PUBLISHED and e.publishedAt < :cutoff")
+    int deletePublishedBefore(@Param("cutoff") Instant cutoff);
 
     /**
      * Counts outbox events matching the specified lifecycle status.

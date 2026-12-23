@@ -5,6 +5,11 @@ server:
 spring:
   application:
     name: orchestrix-worker
+  config:
+    # Picks up .env from the repository root when run from there or from the module directory
+    import:
+      - "optional:file:.env[.properties]"
+      - "optional:file:../.env[.properties]"
   threads:
     virtual:
       enabled: true
@@ -24,6 +29,49 @@ spring:
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      # One at a time, so that a long job does not hold back messages already fetched
+      max-poll-records: 1
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        # Must stay above orchestrix.worker.execution-timeout
+        max.poll.interval.ms: 300000
+    listener:
+      ack-mode: manual
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+orchestrix:
+  kafka:
+    consumer-group: ${KAFKA_CONSUMER_GROUP:orchestrix-worker-group}
+    topics:
+      jobs: ${ORCHESTRIX_TOPIC_JOBS:orchestrix.jobs}
+      jobs-dlq: ${ORCHESTRIX_TOPIC_JOBS_DLQ:orchestrix.jobs.dlq}
+    partitions: ${ORCHESTRIX_TOPIC_PARTITIONS:6}
+    replication-factor: ${ORCHESTRIX_TOPIC_REPLICATION_FACTOR:1}
+  redis:
+    address: redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+  worker:
+    id: ${WORKER_ID:}
+    concurrency: ${WORKER_CONCURRENCY:6}
+    heartbeat-interval: ${WORKER_HEARTBEAT_INTERVAL:10s}
+    stale-timeout: ${WORKER_STALE_TIMEOUT:60s}
+    execution-timeout: ${WORKER_EXECUTION_TIMEOUT:4m}
+    retry-base-delay: ${WORKER_RETRY_BASE_DELAY:1s}
+    retry-max-delay: ${WORKER_RETRY_MAX_DELAY:5m}
+  scheduler:
+    fixed-delay: ${SCHEDULER_FIXED_DELAY:1000}
 
 management:
   endpoints:
@@ -34,6 +82,13 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis
   metrics:
     tags:
       application: ${spring.application.name}
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"

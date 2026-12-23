@@ -10,6 +10,7 @@ import io.orchestrix.common.error.OrchestrixException;
 import io.orchestrix.core.domain.Job;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 /**
@@ -28,9 +29,9 @@ public class JobMapper {
     }
 
     /**
-     * Converts a {@link CreateJobRequest} into a new {@link Job} entity.
+     * Starts a new {@link Job} from a {@link CreateJobRequest}.
      */
-    public Job toEntity(CreateJobRequest request, UUID id) {
+    public Job.Builder toBuilder(CreateJobRequest request, UUID id) {
         return Job.builder()
                 .id(id)
                 .tenantId(request.tenantId())
@@ -38,7 +39,7 @@ public class JobMapper {
                 .payload(serializePayload(request.payload()))
                 .priority(request.effectivePriority())
                 .scheduledAt(request.scheduledAt())
-                .build();
+                .maxAttempts(request.maxAttempts());
     }
 
     /**
@@ -55,7 +56,14 @@ public class JobMapper {
                 job.getScheduledAt(),
                 job.getCreatedAt(),
                 job.getUpdatedAt(),
-                job.getVersion()
+                job.getVersion(),
+                job.getAttempts(),
+                job.getMaxAttempts(),
+                job.getNextRetryAt(),
+                job.getLastError(),
+                job.getResult() == null ? null : deserializePayload(job.getResult()),
+                job.getWorkflowId(),
+                job.getStepName()
         );
     }
 
@@ -75,9 +83,17 @@ public class JobMapper {
         );
     }
 
-    private String serializePayload(Object payload) {
+    /** Kafka rejects records near 1 MB, and the payload travels inside the job event. */
+    private static final int MAX_PAYLOAD_BYTES = 256 * 1024;
+
+    /** Serializes a client-supplied payload, enforcing the size limit. */
+    public String serializePayload(Object payload) {
         try {
-            return objectMapper.writeValueAsString(payload);
+            String json = objectMapper.writeValueAsString(payload);
+            if (json.getBytes(StandardCharsets.UTF_8).length > MAX_PAYLOAD_BYTES) {
+                throw new OrchestrixException(ErrorCode.INVALID_REQUEST, "Job payload exceeds 256 KB");
+            }
+            return json;
         } catch (JsonProcessingException e) {
             throw new OrchestrixException(ErrorCode.INVALID_REQUEST, "Failed to serialize job payload: " + e.getMessage(), e);
         }
