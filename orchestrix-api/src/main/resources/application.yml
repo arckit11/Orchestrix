@@ -13,6 +13,10 @@ spring:
   threads:
     virtual:
       enabled: true
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
   datasource:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:orchestrix}
     username: ${DB_USER:postgres}
@@ -62,6 +66,9 @@ orchestrix:
       batch-size: ${OUTBOX_PUBLISHER_BATCH_SIZE:50}
       max-attempts: ${OUTBOX_PUBLISHER_MAX_ATTEMPTS:5}
       retention: ${OUTBOX_RETENTION:7d}
+  demo:
+    # Lets an administrator crash a worker from the dashboard, to show recovery. Off in production.
+    enabled: ${ORCHESTRIX_DEMO_ENABLED:false}
   security:
     enabled: ${ORCHESTRIX_SECURITY_ENABLED:true}
     admin-api-key: ${ORCHESTRIX_ADMIN_API_KEY:}

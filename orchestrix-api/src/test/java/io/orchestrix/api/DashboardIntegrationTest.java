@@ -45,6 +45,9 @@ class DashboardIntegrationTest {
                 .andExpect(jsonPath("$.tenantId").value("stats-a"))
                 .andExpect(jsonPath("$.admin").value(false));
         mvc.perform(get("/api/v1/me").header("X-API-Key", "admin-key")).andExpect(jsonPath("$.admin").value(true));
+        // Demo mode is off unless asked for, so even the admin can not crash a worker
+        mvc.perform(post("/api/v1/workers/any/crash").header("X-API-Key", "admin-key"))
+                .andExpect(status().isForbidden());
 
         mvc.perform(post("/api/v1/workflows").header("X-API-Key", "a-key").contentType(MediaType.APPLICATION_JSON)
                         .content("""

@@ -4,6 +4,7 @@ import { jobsView, jobDrawer } from './jobs.js';
 import { overviewView } from './overview.js';
 import { workflowsView, workflowView } from './workflows.js';
 import { schedulesView } from './schedules.js';
+import { documentsView, documentView } from './documents.js';
 
 const POLL_MS = 3000;
 const THEME = 'orchestrix.theme';
@@ -64,7 +65,7 @@ function showSignIn(message) {
 
 function showShell() {
   const { me } = session;
-  navLinks = [['overview', 'Overview'], ['jobs', 'Jobs'], ['workflows', 'Workflows'], ['schedules', 'Schedules']]
+  navLinks = [['documents', 'Documents'], ['overview', 'Overview'], ['jobs', 'Jobs'], ['workflows', 'Workflows'], ['schedules', 'Schedules']]
     .map(([path, label]) => h('a', { href: `#/${path}` }, label));
   banner = h('div', { class: 'banner', role: 'alert', hidden: true });
   main = h('div');
@@ -84,8 +85,8 @@ function showShell() {
 
 const parseHash = () => {
   const [path, queryString] = location.hash.replace(/^#\/?/, '').split('?');
-  const [section = 'overview', id] = path.split('/');
-  return { section: section || 'overview', id, query: new URLSearchParams(queryString) };
+  const [section = 'documents', id] = path.split('/');
+  return { section: section || 'documents', id, query: new URLSearchParams(queryString) };
 };
 
 const navigate = (hash) => { location.hash = hash; };
@@ -112,12 +113,13 @@ function route() {
   document.querySelectorAll('dialog.modal').forEach((dialog) => dialog.close());
   const { section, id, query } = parseHash();
   const builders = {
+    documents: () => (id ? documentView({ id, open: openJob }) : documentsView({ navigate })),
     overview: () => overviewView({ open: openJob, navigate }),
     jobs: () => jobsView({ query, open: openJob, navigate }),
     workflows: () => (id ? workflowView({ id, open: openJob }) : workflowsView({ navigate })),
     schedules: () => schedulesView(),
   };
-  const name = builders[section] ? section : 'overview';
+  const name = builders[section] ? section : 'documents';
   // /jobs/{id} shows the drawer over the job list, so it does not rebuild the list
   const key = name === 'jobs' ? `jobs?${query}` : `${name}/${id || ''}`;
 
@@ -161,7 +163,7 @@ window.addEventListener('hashchange', route);
 
 (async function poll() {
   if (session.me && !document.hidden) await refresh();
-  setTimeout(poll, POLL_MS);
+  setTimeout(poll, view?.interval?.() ?? POLL_MS);
 }());
 
 start().catch((error) => {

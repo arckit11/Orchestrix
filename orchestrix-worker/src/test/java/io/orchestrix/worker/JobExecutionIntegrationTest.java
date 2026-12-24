@@ -1,6 +1,10 @@
 package io.orchestrix.worker;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.orchestrix.core.dispatch.JobDispatcher;
+import io.orchestrix.core.document.DocumentStore;
+import io.orchestrix.core.execution.AttemptLog;
 import io.orchestrix.core.domain.Job;
 import io.orchestrix.core.domain.JobPriority;
 import io.orchestrix.core.domain.JobStatus;
@@ -19,6 +23,11 @@ import io.orchestrix.core.workflow.WorkflowStatus;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +37,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -53,6 +64,9 @@ class JobExecutionIntegrationTest extends WorkerIntegrationTestBase {
     @Autowired KafkaTemplate<String, String> kafka;
     @Autowired TransactionTemplate transaction;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AttemptLog attempts;
+    @Autowired DocumentStore documents;
+    @Autowired ObjectMapper objectMapper;
 
     private ScheduledExecutorService relay;
 
@@ -100,6 +114,31 @@ class JobExecutionIntegrationTest extends WorkerIntegrationTestBase {
         Job job = submit("test.flaky", 3);
         awaitStatus(job, JobStatus.COMPLETED);
         assertThat(reload(job).getAttempts()).isEqualTo(2);
+        assertThat(outcomes(job)).containsExactly("FAILED", "COMPLETED");
+    }
+
+    @Test
+    @DisplayName("A page job can not read another tenant's document")
+    void documentsAreTenantScoped() throws Exception {
+        UUID documentId = UUID.randomUUID();
+        Workflow workflow = new Workflow(UUID.randomUUID(), "owner", "private.pdf");
+        byte[] pdf = pdf("Confidential figures that belong to somebody else.");
+        transaction.executeWithoutResult(status -> {
+            workflows.saveAndFlush(workflow);
+            documents.insert(documentId, "owner", workflow.getId(), "private.pdf", 1, false, pdf);
+        });
+        Job snoop = transaction.execute(status -> {
+            Job job = newJob("document.page", 1)
+                    .payload("{\"documentId\":\"" + documentId + "\",\"page\":1}").build();
+            job.markDispatched(Instant.now());
+            Job saved = jobs.save(job);
+            dispatcher.enqueue(saved, JobSubmittedEvent.EVENT_TYPE);
+            return saved;
+        });
+
+        awaitStatus(snoop, JobStatus.FAILED);
+        assertThat(reload(snoop).getResult()).isNull();
+        assertThat(documents.previewPages(documentId)).isEmpty();
     }
 
     @Test
@@ -153,10 +192,43 @@ class JobExecutionIntegrationTest extends WorkerIntegrationTestBase {
             job.markDispatched(Instant.now());
             job.transitionTo(JobStatus.QUEUED);
             job.startAttempt("dead-worker", Instant.now().minusSeconds(60));
-            jobs.save(job);
+            jobs.saveAndFlush(job);
+            attempts.started(job.getId(), 1, "dead-worker");
         });
         awaitStatus(job, JobStatus.COMPLETED);
         assertThat(reload(job).getAttempts()).isEqualTo(2);
+        assertThat(outcomes(job)).containsExactly("LOST", "COMPLETED");
+    }
+
+    @Test
+    @DisplayName("Page jobs read a PDF and the report job combines their results")
+    void documentPipeline() throws Exception {
+        byte[] pdf = pdf("Lighthouses guide ships safely past dangerous rocks at night.",
+                "Keepers once trimmed the lamps of lighthouses every single night.");
+        UUID documentId = UUID.randomUUID();
+        Workflow workflow = new Workflow(UUID.randomUUID(), "t", "lighthouses.pdf");
+        Job report = transaction.execute(status -> {
+            workflows.saveAndFlush(workflow);
+            documents.insert(documentId, "t", workflow.getId(), "lighthouses.pdf", 2, false, pdf);
+            Job combine = jobs.save(step(workflow, "report", "document.report",
+                    "{\"documentId\":\"" + documentId + "\"}"));
+            for (int page = 1; page <= 2; page++) {
+                Job job = jobs.save(step(workflow, "page-" + page, "document.page",
+                        "{\"documentId\":\"" + documentId + "\",\"page\":" + page + "}"));
+                dependencies.save(new JobDependency(combine.getId(), job.getId()));
+            }
+            return combine;
+        });
+
+        awaitStatus(report, JobStatus.COMPLETED);
+        JsonNode result = objectMapper.readTree(reload(report).getResult());
+        assertThat(result.path("pages").asInt()).isEqualTo(2);
+        assertThat(result.path("words").asInt()).isEqualTo(19);
+        assertThat(result.path("keywords").findValuesAsText("word")).contains("lighthouses", "night");
+        assertThat(result.path("summary")).hasSize(2);
+        assertThat(documents.previewPages(documentId)).containsExactlyInAnyOrder(1, 2);
+        assertThat(attempts.forWorkflow(workflow.getId())).hasSize(3)
+                .allSatisfy(attempt -> assertThat(attempt.outcome()).isEqualTo("COMPLETED"));
     }
 
     @Test
@@ -243,6 +315,35 @@ class JobExecutionIntegrationTest extends WorkerIntegrationTestBase {
             }
             return steps;
         });
+    }
+
+    private List<String> outcomes(Job job) {
+        return jdbc.queryForList("select outcome from job_attempts where job_id = ? order by attempt",
+                String.class, job.getId());
+    }
+
+    private Job step(Workflow workflow, String name, String type, String payload) {
+        return Job.builder().id(UUID.randomUUID()).tenantId("t").type(type).payload(payload)
+                .workflowStep(workflow.getId(), name).build();
+    }
+
+    private static byte[] pdf(String... pages) throws IOException {
+        try (PDDocument document = new PDDocument()) {
+            for (String text : pages) {
+                PDPage page = new PDPage();
+                document.addPage(page);
+                try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+                    content.beginText();
+                    content.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                    content.newLineAtOffset(50, 700);
+                    content.showText(text);
+                    content.endText();
+                }
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            document.save(out);
+            return out.toByteArray();
+        }
     }
 
     private Job.Builder newJob(String type, int maxAttempts) {

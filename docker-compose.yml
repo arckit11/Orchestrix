@@ -84,6 +84,7 @@ services:
       <<: *app-environment
       ORCHESTRIX_ADMIN_API_KEY: ${ORCHESTRIX_ADMIN_API_KEY:-}
       ORCHESTRIX_API_KEYS: ${ORCHESTRIX_API_KEYS:-}
+      ORCHESTRIX_DEMO_ENABLED: ${ORCHESTRIX_DEMO_ENABLED:-false}
     ports:
       - "${SERVER_PORT:-8080}:8080"
     depends_on: *depends-on-infrastructure
@@ -96,8 +97,18 @@ services:
         MODULE: worker
     environment:
       <<: *app-environment
-    ports:
-      - "${WORKER_MANAGEMENT_PORT:-8081}:8081"
+      ORCHESTRIX_DEMO_ENABLED: ${ORCHESTRIX_DEMO_ENABLED:-false}
+      # Small and quick to notice failures, so that recovery can be watched. Kafka's six partitions
+      # are shared by three workers running two jobs each.
+      WORKER_CONCURRENCY: 2
+      WORKER_HEARTBEAT_INTERVAL: 2s
+      WORKER_STALE_TIMEOUT: 10s
+      WORKER_LOCK_TIMEOUT: 10s
+      WORKER_SESSION_TIMEOUT_MS: 10000
+    deploy:
+      replicas: ${WORKER_REPLICAS:-3}
+    # A crashed worker comes back on its own
+    restart: unless-stopped
     depends_on: *depends-on-infrastructure
 
   prometheus:

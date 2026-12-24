@@ -34,7 +34,9 @@ export class ApiError extends Error {
 export async function api(path, { method = 'GET', body, headers = {} } = {}) {
   const request = { method, headers: { ...headers } };
   if (session.key) request.headers['X-API-Key'] = session.key;
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    request.body = body; // the browser sets the multipart content type itself
+  } else if (body !== undefined) {
     request.headers['Content-Type'] = 'application/json';
     request.body = JSON.stringify(body);
   }
@@ -52,6 +54,22 @@ export async function api(path, { method = 'GET', body, headers = {} } = {}) {
     throw new ApiError(response.status, fields || data?.message || `Request failed (${response.status})`);
   }
   return data;
+}
+
+/** For images and downloads, which need the API key and so can not be plain links. */
+export async function fetchBlob(path) {
+  const response = await fetch(path, { headers: session.key ? { 'X-API-Key': session.key } : {} });
+  if (!response.ok) {
+    if (response.status === 401) session.onUnauthorized();
+    throw new ApiError(response.status, `Request failed (${response.status})`);
+  }
+  return response.blob();
+}
+
+export function saveFile(name, blob) {
+  const url = URL.createObjectURL(blob);
+  h('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const STATUS = {

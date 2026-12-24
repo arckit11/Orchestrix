@@ -110,4 +110,10 @@ public interface JobRepository extends JpaRepository<Job, UUID>, JpaSpecificatio
     Page<Job> findByTenantId(String tenantId, Pageable pageable);
 
     Page<Job> findByTenantIdAndStatus(String tenantId, JobStatus status, Pageable pageable);
+
+    /** {@code {stepName, result}} of every step the given job depends on. */
+    @Query("SELECT d.stepName, d.result FROM Job d, JobDependency x WHERE x.jobId = :jobId AND d.id = x.dependsOnJobId")
+    List<Object[]> findDependencyResults(@Param("jobId") UUID jobId);
+
+    List<Job> findByStatus(JobStatus status);
 }

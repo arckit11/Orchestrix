@@ -45,7 +45,7 @@ public class SecurityConfig {
     private static final List<String> DASHBOARD_PATHS = List.of("/", "/index.html", "/favicon.svg", "/assets/**");
 
     private static final String CONTENT_SECURITY_POLICY =
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+            "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ApiSecurityProperties properties,
@@ -79,7 +79,7 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health/**", "/actuator/info",
                                 "/swagger-ui.html", "/swagger-ui/**", "/api-docs/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
-                        .requestMatchers("/api/v1/jobs/*/transition").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/jobs/*/transition", "/api/v1/workers/*/crash").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(handling -> handling
                         .authenticationEntryPoint((request, response, e) -> write(objectMapper, request, response,

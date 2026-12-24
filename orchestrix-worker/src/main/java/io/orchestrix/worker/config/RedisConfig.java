@@ -15,8 +15,10 @@ public class RedisConfig {
 
     @Bean(destroyMethod = "shutdown")
     public RedissonClient redissonClient(@Value("${orchestrix.redis.address}") String address,
-                                         @Value("${orchestrix.redis.password:}") String password) {
+                                         @Value("${orchestrix.redis.password:}") String password,
+                                         WorkerProperties properties) {
         Config config = new Config();
+        config.setLockWatchdogTimeout(properties.lockTimeout().toMillis());
         SingleServerConfig server = config.useSingleServer().setAddress(address);
         if (!password.isBlank()) {
             server.setPassword(password);

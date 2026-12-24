@@ -10,6 +10,8 @@ RUN --mount=type=cache,target=/root/.m2 \
 
 FROM eclipse-temurin:21-jre-alpine
 ARG MODULE
+# Only the worker reads scanned pages
+RUN if [ "$MODULE" = worker ]; then apk add --no-cache tesseract-ocr tesseract-ocr-data-eng; fi
 COPY --from=build /src/orchestrix-${MODULE}/target/orchestrix-${MODULE}-*.jar /app/app.jar
 USER nobody
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

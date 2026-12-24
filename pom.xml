@@ -36,6 +36,7 @@
         <testcontainers.version>1.20.2</testcontainers.version>
         <redisson.version>3.37.0</redisson.version>
         <springdoc.version>2.6.0</springdoc.version>
+        <pdfbox.version>3.0.3</pdfbox.version>
     </properties>
 
     <dependencyManagement>
@@ -66,6 +67,13 @@
                 <groupId>org.redisson</groupId>
                 <artifactId>redisson</artifactId>
                 <version>${redisson.version}</version>
+            </dependency>
+
+            <!-- PDF reading and rendering -->
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>pdfbox</artifactId>
+                <version>${pdfbox.version}</version>
             </dependency>
 
             <!-- OpenAPI Documentation -->

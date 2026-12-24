@@ -4,6 +4,7 @@ import io.orchestrix.core.dispatch.JobDispatcher;
 import io.orchestrix.core.domain.Job;
 import io.orchestrix.core.domain.JobStatus;
 import io.orchestrix.core.event.JobSubmittedEvent;
+import io.orchestrix.core.execution.AttemptLog;
 import io.orchestrix.core.repository.JobRepository;
 import io.orchestrix.core.schedule.JobSchedule;
 import io.orchestrix.core.schedule.JobScheduleRepository;
@@ -39,11 +40,13 @@ public class JobScheduler {
     private final JobExecutionStore executionStore;
     private final WorkerProperties properties;
     private final TransactionTemplate transaction;
+    private final AttemptLog attempts;
 
     public JobScheduler(JobRepository jobRepository, WorkflowRepository workflowRepository,
                         JobScheduleRepository scheduleRepository, JobDispatcher jobDispatcher,
                         JobExecutionStore executionStore, WorkerProperties properties,
-                        PlatformTransactionManager transactionManager) {
+                        PlatformTransactionManager transactionManager, AttemptLog attempts) {
+        this.attempts = attempts;
         this.jobRepository = jobRepository;
         this.workflowRepository = workflowRepository;
         this.scheduleRepository = scheduleRepository;
@@ -108,7 +111,9 @@ public class JobScheduler {
     private void recoverStaleJobs() {
         Instant cutoff = Instant.now().minus(properties.staleTimeout());
         for (Job job : jobRepository.findStale(cutoff, properties.schedulerBatch())) {
-            executionStore.applyFailure(job, "Worker " + job.getWorkerId() + " stopped sending heartbeats", true);
+            String error = "Worker " + job.getWorkerId() + " stopped sending heartbeats";
+            attempts.finished(job.getId(), job.getAttempts(), AttemptLog.Outcome.LOST, error);
+            executionStore.applyFailure(job, error, true);
         }
     }
 

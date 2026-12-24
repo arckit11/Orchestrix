@@ -44,6 +44,8 @@ spring:
       properties:
         # Must stay above orchestrix.worker.execution-timeout
         max.poll.interval.ms: 300000
+        # How long Kafka waits before giving a silent worker's partitions to the others
+        session.timeout.ms: ${WORKER_SESSION_TIMEOUT_MS:45000}
         # With the default eager protocol, every consumer stops while a rebalance waits for
         # one that is busy with a long job. Cooperative rebalancing lets the others carry on.
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
@@ -73,6 +75,10 @@ orchestrix:
     execution-timeout: ${WORKER_EXECUTION_TIMEOUT:4m}
     retry-base-delay: ${WORKER_RETRY_BASE_DELAY:1s}
     retry-max-delay: ${WORKER_RETRY_MAX_DELAY:5m}
+    lock-timeout: ${WORKER_LOCK_TIMEOUT:30s}
+  demo:
+    # Lets an administrator crash a worker from the dashboard, to show recovery. Off in production.
+    enabled: ${ORCHESTRIX_DEMO_ENABLED:false}
   scheduler:
     fixed-delay: ${SCHEDULER_FIXED_DELAY:1000}
 

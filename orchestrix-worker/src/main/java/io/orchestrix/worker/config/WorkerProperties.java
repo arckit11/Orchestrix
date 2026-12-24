@@ -15,6 +15,7 @@ import java.time.Duration;
  * @param retryBaseDelay    delay before the first retry, doubling after each attempt
  * @param retryMaxDelay     upper bound of the retry delay
  * @param schedulerBatch    rows handled per scheduler pass
+ * @param lockTimeout       how long a dead worker's job lock survives it
  */
 @ConfigurationProperties(prefix = "orchestrix.worker")
 public record WorkerProperties(
@@ -24,11 +25,12 @@ public record WorkerProperties(
         @DefaultValue("4m") Duration executionTimeout,
         @DefaultValue("1s") Duration retryBaseDelay,
         @DefaultValue("5m") Duration retryMaxDelay,
-        @DefaultValue("50") int schedulerBatch
+        @DefaultValue("50") int schedulerBatch,
+        @DefaultValue("30s") Duration lockTimeout
 ) {
     public WorkerProperties {
         if (id == null || id.isBlank()) {
-            id = "worker-" + java.util.UUID.randomUUID();
+            id = "worker-" + java.util.UUID.randomUUID().toString().substring(0, 8);
         }
         if (staleTimeout.compareTo(heartbeatInterval.multipliedBy(2)) < 0) {
             throw new IllegalArgumentException("orchestrix.worker.stale-timeout must be at least twice the heartbeat-interval");

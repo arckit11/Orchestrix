@@ -1,6 +1,7 @@
 package io.orchestrix.worker.execution;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -17,6 +18,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Component;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -116,8 +118,12 @@ public class JobProcessor {
         Future<Object> execution = executor.submit(() -> {
             CorrelationIdContext.set(claim.correlationId());
             try {
+                Map<String, JsonNode> inputs = new HashMap<>();
+                for (var input : claim.inputs().entrySet()) {
+                    inputs.put(input.getKey(), objectMapper.readTree(input.getValue()));
+                }
                 return handler.execute(new JobContext(claim.jobId(), claim.tenantId(), claim.type(),
-                        objectMapper.readTree(claim.payload()), claim.attempt()));
+                        objectMapper.readTree(claim.payload()), claim.attempt(), inputs));
             } finally {
                 CorrelationIdContext.clear();
             }

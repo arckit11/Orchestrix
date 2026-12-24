@@ -19,7 +19,7 @@ flowchart LR
 | `orchestrix-common` | Error model and correlation-id context |
 | `orchestrix-core` | Entities, state machine, repositories, Flyway migrations, `JobDispatcher` |
 | `orchestrix-api` | REST API, web dashboard, API-key security, outbox publisher |
-| `orchestrix-worker` | Kafka consumer, job handlers, retries, scheduler |
+| `orchestrix-worker` | Kafka consumer, job handlers (including the document ones), retries, scheduler |
 
 PostgreSQL is the source of truth. Kafka messages only say "job X is ready"; the worker reads the job
 from the database before acting.
@@ -55,6 +55,30 @@ handled by one worker.
   `COMPLETED`. If any step ends `FAILED`, `DEAD_LETTER` or `CANCELLED`, the workflow fails and the
   steps not yet started are cancelled.
 - **Retries** and **abandoned jobs** are re-queued here too.
+
+### Documents
+
+An upload is stored in PostgreSQL and becomes a workflow: one `document.page` job per page and one
+`document.report` job that depends on all of them. A page job extracts the text, falls back to
+Tesseract for scans and stores a preview. The report job receives the page jobs' results as its
+inputs (`JobContext.inputs()`, available to any workflow step) and computes keywords and a summary.
+
+Files live in the database so that any worker can reach them without a shared disk. That suits the
+10 MB limit; much larger files would belong in object storage.
+
+### When a worker dies
+
+![Recovered document](images/report.png)
+
+| After | What happens (with the Compose settings) |
+|---|---|
+| about 5 s | The dashboard shows the worker as not responding |
+| about 10 s | Its running jobs have no heartbeat and are marked for retry; the Redis locks expire |
+| about 10 s | Kafka gives its partitions to the remaining workers |
+| then | The jobs are dispatched again and recorded as a new attempt |
+
+Each attempt is kept in `job_attempts`, which is where the dashboard's timeline comes from. Workers
+report themselves in the `workers` table once a second.
 
 ## 4. Guarantees and limits
 

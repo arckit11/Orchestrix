@@ -19,5 +19,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Install Tesseract, for the scanned-page tests
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - name: Build and test (Testcontainers uses the runner's Docker)
         run: ./mvnw -B verify
